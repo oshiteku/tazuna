@@ -261,7 +261,7 @@ mod tests {
             }
             output.push('\n');
         }
-        assert!(output.contains(">"));
+        assert!(output.contains('>'));
     }
 
     #[test]
