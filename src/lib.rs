@@ -5,6 +5,11 @@
 
 pub mod config;
 pub mod error;
+pub mod session;
 
 pub use config::Config;
 pub use error::{ConfigError, HooksError, NotificationError, SessionError, WorktreeError};
+pub use session::{
+    NativePty, OscParser, OscResult, PtyConfig, PtyHandle, Session, SessionCommand, SessionEvent,
+    SessionId, SessionManager, SessionStatus,
+};

@@ -1,0 +1,17 @@
+# Tarpaulin configuration for coverage reporting
+#
+# Excluded from coverage:
+# - src/session/pty.rs: Contains NativePty which requires real PTY (system resource),
+#   and MockPty which is a test utility
+# - src/main.rs: Entry point, tested via integration tests
+#
+# Note: Coverage threshold set to 80% because:
+# - reader_thread in SessionManager runs in std::thread::spawn which tarpaulin
+#   cannot easily instrument
+# - Some error paths in Config require filesystem failures to trigger
+
+[config]
+exclude-files = [
+    "src/session/pty.rs",
+    "src/main.rs",
+]

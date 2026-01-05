@@ -1,0 +1,757 @@
+//! Session manager for orchestrating multiple PTY sessions.
+//!
+//! Uses channel-based message passing for async command/event flow.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::{mpsc, oneshot};
+
+use crate::error::SessionError;
+use crate::session::osc::OscParser;
+use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
+use crate::session::{Session, SessionId, SessionStatus};
+
+/// Commands sent to `SessionManager`
+#[derive(Debug)]
+pub enum SessionCommand {
+    /// Create new session
+    Create {
+        /// Command to execute
+        cmd: String,
+        /// Command arguments
+        args: Vec<String>,
+        /// Working directory
+        cwd: Option<PathBuf>,
+        /// Response channel
+        response_tx: oneshot::Sender<Result<SessionId, SessionError>>,
+    },
+    /// Terminate session
+    Terminate {
+        /// Session to terminate
+        id: SessionId,
+        /// Response channel
+        response_tx: oneshot::Sender<Result<(), SessionError>>,
+    },
+    /// Send input to session
+    SendInput {
+        /// Target session
+        id: SessionId,
+        /// Input data
+        data: Vec<u8>,
+    },
+    /// Resize session terminal
+    Resize {
+        /// Target session
+        id: SessionId,
+        /// New row count
+        rows: u16,
+        /// New column count
+        cols: u16,
+    },
+    /// List all sessions
+    List {
+        /// Response channel
+        response_tx: oneshot::Sender<Vec<Session>>,
+    },
+}
+
+/// Events emitted by `SessionManager`
+#[derive(Debug, Clone)]
+pub enum SessionEvent {
+    /// Session created
+    Created {
+        /// New session ID
+        id: SessionId,
+    },
+    /// Output received from session
+    Output {
+        /// Source session
+        id: SessionId,
+        /// Output data
+        data: Vec<u8>,
+    },
+    /// Terminal title changed (OSC sequence detected)
+    TitleChanged {
+        /// Source session
+        id: SessionId,
+        /// New title
+        title: String,
+    },
+    /// Session terminated
+    Terminated {
+        /// Terminated session
+        id: SessionId,
+        /// Exit code if available
+        exit_code: Option<i32>,
+    },
+    /// Error occurred
+    Error {
+        /// Source session
+        id: SessionId,
+        /// Error message
+        error: String,
+    },
+}
+
+/// Internal session state
+struct SessionState<W> {
+    session: Session,
+    writer: Option<W>,
+    child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+}
+
+/// Central session orchestrator
+pub struct SessionManager<P: PtyHandle> {
+    sessions: HashMap<SessionId, SessionState<P::Writer>>,
+    max_sessions: usize,
+    pty: Arc<P>,
+    event_tx: mpsc::Sender<SessionEvent>,
+}
+
+impl<P: PtyHandle + 'static> SessionManager<P> {
+    /// Create new session manager
+    #[must_use]
+    pub fn new(max_sessions: usize, pty: P, event_tx: mpsc::Sender<SessionEvent>) -> Self {
+        Self {
+            sessions: HashMap::new(),
+            max_sessions,
+            pty: Arc::new(pty),
+            event_tx,
+        }
+    }
+
+    /// Run main event loop
+    pub async fn run(mut self, mut command_rx: mpsc::Receiver<SessionCommand>) {
+        while let Some(cmd) = command_rx.recv().await {
+            match cmd {
+                SessionCommand::Create {
+                    cmd,
+                    args,
+                    cwd,
+                    response_tx,
+                } => {
+                    let result = self.handle_create(cmd, args, cwd).await;
+                    let _ = response_tx.send(result);
+                }
+                SessionCommand::Terminate { id, response_tx } => {
+                    let result = self.handle_terminate(id);
+                    let _ = response_tx.send(result);
+                }
+                SessionCommand::SendInput { id, data } => {
+                    self.handle_input(id, &data);
+                }
+                SessionCommand::Resize { id, rows, cols } => {
+                    self.handle_resize(id, rows, cols);
+                }
+                SessionCommand::List { response_tx } => {
+                    let sessions: Vec<Session> =
+                        self.sessions.values().map(|s| s.session.clone()).collect();
+                    let _ = response_tx.send(sessions);
+                }
+            }
+        }
+    }
+
+    async fn handle_create(
+        &mut self,
+        cmd: String,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+    ) -> Result<SessionId, SessionError> {
+        // Check session limit
+        if self.sessions.len() >= self.max_sessions {
+            return Err(SessionError::LimitReached {
+                max: self.max_sessions,
+            });
+        }
+
+        // Create session
+        let mut session = Session::new(&cmd);
+        let id = session.id;
+
+        // Spawn PTY
+        let config = PtyConfig {
+            cmd,
+            args,
+            cwd,
+            ..Default::default()
+        };
+
+        let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
+
+        session.status = SessionStatus::Running;
+
+        // Create shutdown channel
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+
+        // Wrap child in Arc<Mutex> for sharing with reader thread
+        let child = Arc::new(Mutex::new(Some(child)));
+
+        // Store session state
+        self.sessions.insert(
+            id,
+            SessionState {
+                session,
+                writer: Some(writer),
+                child: Arc::clone(&child),
+                shutdown_tx: Some(shutdown_tx),
+            },
+        );
+
+        // Spawn reader thread
+        let event_tx = self.event_tx.clone();
+        Self::reader_task(id, reader, event_tx, shutdown_rx, child);
+
+        // Emit created event
+        let _ = self.event_tx.send(SessionEvent::Created { id }).await;
+
+        Ok(id)
+    }
+
+    fn handle_terminate(&mut self, id: SessionId) -> Result<(), SessionError> {
+        let state = self
+            .sessions
+            .get_mut(&id)
+            .ok_or_else(|| SessionError::NotFound { id: id.to_string() })?;
+
+        // Kill child process
+        if let Ok(mut guard) = state.child.lock()
+            && let Some(ref mut child) = *guard
+        {
+            let _ = child.kill();
+        }
+
+        // Signal reader task to shutdown
+        if let Some(shutdown_tx) = state.shutdown_tx.take() {
+            let _ = shutdown_tx.send(());
+        }
+
+        // Remove session
+        self.sessions.remove(&id);
+
+        Ok(())
+    }
+
+    fn handle_input(&mut self, id: SessionId, data: &[u8]) {
+        if let Some(state) = self.sessions.get_mut(&id)
+            && let Some(ref mut writer) = state.writer
+        {
+            use std::io::Write;
+            let _ = writer.write_all(data);
+            let _ = writer.flush();
+        }
+    }
+
+    fn handle_resize(&mut self, id: SessionId, rows: u16, cols: u16) {
+        if let Some(state) = self.sessions.get(&id)
+            && let Ok(mut guard) = state.child.lock()
+            && let Some(ref mut child) = *guard
+        {
+            let _ = child.resize(rows, cols);
+        }
+    }
+
+    fn reader_task<R: std::io::Read + Send + 'static>(
+        id: SessionId,
+        reader: R,
+        event_tx: mpsc::Sender<SessionEvent>,
+        shutdown_rx: oneshot::Receiver<()>,
+        child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
+    ) {
+        std::thread::spawn(move || {
+            Self::reader_thread(id, reader, event_tx, shutdown_rx, child);
+        });
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn reader_thread<R: std::io::Read>(
+        id: SessionId,
+        mut reader: R,
+        event_tx: mpsc::Sender<SessionEvent>,
+        mut shutdown_rx: oneshot::Receiver<()>,
+        child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
+    ) {
+        let mut buf = [0u8; 4096];
+        let mut osc_parser = OscParser::new();
+
+        loop {
+            // Check shutdown (non-blocking)
+            if shutdown_rx.try_recv().is_ok() {
+                break;
+            }
+
+            match reader.read(&mut buf) {
+                Ok(0) => {
+                    // EOF - get exit code from child process
+                    let exit_code = child
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| guard.as_mut()?.try_wait().ok().flatten());
+                    let _ = event_tx.blocking_send(SessionEvent::Terminated { id, exit_code });
+                    break;
+                }
+                Ok(n) => {
+                    let data = buf[..n].to_vec();
+
+                    // Parse OSC sequences for title changes
+                    for result in osc_parser.feed_slice(&data) {
+                        let crate::session::osc::OscResult::Title(title) = result;
+                        let _ = event_tx.blocking_send(SessionEvent::TitleChanged { id, title });
+                    }
+
+                    // Send output event
+                    let _ = event_tx.blocking_send(SessionEvent::Output { id, data });
+                }
+                Err(_) => {
+                    // I/O error - get exit code if available
+                    let exit_code = child
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| guard.as_mut()?.try_wait().ok().flatten());
+                    let _ = event_tx.blocking_send(SessionEvent::Terminated { id, exit_code });
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Get session count
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::session::pty::mock::MockPty;
+
+    #[tokio::test]
+    async fn create_session_success() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        // Spawn manager
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+
+        // Check for created event (may receive other events first)
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if matches!(event, SessionEvent::Created { .. }) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(true)));
+    }
+
+    #[tokio::test]
+    async fn create_exceeds_limit() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(1, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create first session (should succeed)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test1".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        assert!(response_rx.await.expect("response failed").is_ok());
+
+        // Create second session (should fail)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test2".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::LimitReached { max: 1 })));
+    }
+
+    #[tokio::test]
+    async fn terminate_removes_session() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Terminate session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Terminate { id, response_tx })
+            .await
+            .expect("send failed");
+        assert!(response_rx.await.expect("response failed").is_ok());
+
+        // List sessions (should be empty)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::List { response_tx })
+            .await
+            .expect("send failed");
+        let sessions = response_rx.await.expect("response failed");
+        assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn terminate_not_found() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Try to terminate non-existent session
+        let fake_id = SessionId::new_v4();
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Terminate {
+                id: fake_id,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::NotFound { .. })));
+    }
+
+    #[tokio::test]
+    async fn input_forwarded() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let pty_clone = pty.clone();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Send input
+        cmd_tx
+            .send(SessionCommand::SendInput {
+                id,
+                data: b"hello".to_vec(),
+            })
+            .await
+            .expect("send failed");
+
+        // Give time for input to be processed
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+        // Verify input was captured
+        assert_eq!(pty_clone.captured_input(), b"hello");
+    }
+
+    #[tokio::test]
+    async fn list_sessions() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create two sessions
+        for name in ["session1", "session2"] {
+            let (response_tx, response_rx) = oneshot::channel();
+            cmd_tx
+                .send(SessionCommand::Create {
+                    cmd: name.to_string(),
+                    args: vec![],
+                    cwd: None,
+                    response_tx,
+                })
+                .await
+                .expect("send failed");
+            response_rx
+                .await
+                .expect("response failed")
+                .expect("create failed");
+        }
+
+        // List sessions
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::List { response_tx })
+            .await
+            .expect("send failed");
+        let sessions = response_rx.await.expect("response failed");
+        assert_eq!(sessions.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn resize_session() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let pty_clone = pty.clone();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Resize session
+        cmd_tx
+            .send(SessionCommand::Resize {
+                id,
+                rows: 50,
+                cols: 120,
+            })
+            .await
+            .expect("send failed");
+
+        // Give time for resize to be processed
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+        assert_eq!(pty_clone.current_size(), (50, 120));
+    }
+
+    #[tokio::test]
+    async fn output_generates_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let pty_clone = pty.clone();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Inject output
+        pty_clone.inject_output(b"Hello, World!");
+
+        // Wait for output event (skip other events)
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::Output { id: event_id, data } = event {
+                    assert_eq!(event_id, id);
+                    assert_eq!(data, b"Hello, World!");
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(true)));
+    }
+
+    #[tokio::test]
+    async fn title_change_generates_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let pty_clone = pty.clone();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Consume created event
+        let _ = event_rx.recv().await;
+
+        // Inject OSC title sequence
+        pty_clone.inject_output(b"\x1b]0;New Title\x07");
+
+        // Wait for title changed event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            loop {
+                if let Some(event @ SessionEvent::TitleChanged { .. }) = event_rx.recv().await {
+                    return event;
+                }
+            }
+        })
+        .await;
+
+        if let Ok(event) = timeout {
+            match event {
+                SessionEvent::TitleChanged {
+                    id: event_id,
+                    title,
+                } => {
+                    assert_eq!(event_id, id);
+                    assert_eq!(title, "New Title");
+                }
+                _ => panic!("Expected TitleChanged event"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn input_to_nonexistent_session() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Send input to non-existent session (should not panic)
+        let fake_id = SessionId::new_v4();
+        cmd_tx
+            .send(SessionCommand::SendInput {
+                id: fake_id,
+                data: b"hello".to_vec(),
+            })
+            .await
+            .expect("send failed");
+
+        // Give time for processing
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    }
+
+    #[tokio::test]
+    async fn resize_nonexistent_session() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = SessionManager::new(10, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Resize non-existent session (should not panic)
+        let fake_id = SessionId::new_v4();
+        cmd_tx
+            .send(SessionCommand::Resize {
+                id: fake_id,
+                rows: 50,
+                cols: 120,
+            })
+            .await
+            .expect("send failed");
+
+        // Give time for processing
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    }
+}
