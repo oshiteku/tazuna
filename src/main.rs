@@ -2,7 +2,7 @@
 //!
 //! TUI tool for managing multiple Claude Code sessions in parallel.
 
-use std::io::{stdout, Stdout};
+use std::io::{Stdout, stdout};
 
 use anyhow::Result;
 use crossterm::{
