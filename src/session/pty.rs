@@ -183,21 +183,21 @@ pub mod mock {
             // Spin-wait for data or close signal
             loop {
                 // Check if closed
-                if let Ok(closed) = self.closed.lock() {
-                    if *closed {
-                        return Ok(0);
-                    }
+                if let Ok(closed) = self.closed.lock()
+                    && *closed
+                {
+                    return Ok(0);
                 }
 
                 // Try to read data
-                if let Ok(mut output) = self.output.lock() {
-                    if !output.is_empty() {
-                        let len = buf.len().min(output.len());
-                        for (i, b) in output.drain(..len).enumerate() {
-                            buf[i] = b;
-                        }
-                        return Ok(len);
+                if let Ok(mut output) = self.output.lock()
+                    && !output.is_empty()
+                {
+                    let len = buf.len().min(output.len());
+                    for (i, b) in output.drain(..len).enumerate() {
+                        buf[i] = b;
                     }
+                    return Ok(len);
                 }
 
                 // Wait briefly before retrying
@@ -235,10 +235,10 @@ pub mod mock {
         }
 
         fn kill(&mut self) -> io::Result<()> {
-            if let Ok(mut exit_code) = self.exit_code.lock() {
-                if exit_code.is_none() {
-                    *exit_code = Some(-1);
-                }
+            if let Ok(mut exit_code) = self.exit_code.lock()
+                && exit_code.is_none()
+            {
+                *exit_code = Some(-1);
             }
             Ok(())
         }
@@ -267,6 +267,7 @@ pub mod mock {
     }
 
     #[cfg(test)]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
     mod tests {
         use super::*;
 
@@ -489,6 +490,7 @@ pub mod native {
 pub use native::NativePty;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

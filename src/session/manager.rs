@@ -313,6 +313,7 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::session::pty::mock::MockPty;
@@ -671,10 +672,8 @@ mod tests {
         // Wait for title changed event
         let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
             loop {
-                if let Some(event) = event_rx.recv().await {
-                    if matches!(event, SessionEvent::TitleChanged { .. }) {
-                        return event;
-                    }
+                if let Some(event @ SessionEvent::TitleChanged { .. }) = event_rx.recv().await {
+                    return event;
                 }
             }
         })
