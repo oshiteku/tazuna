@@ -68,6 +68,32 @@ pub enum WorktreeError {
     /// Path error
     #[error("invalid worktree path: {0}")]
     InvalidPath(PathBuf),
+
+    /// Not a git repository
+    #[error("not a git repository: {0}")]
+    NotGitRepo(PathBuf),
+
+    /// Branch already exists
+    #[error("branch already exists: {0}")]
+    BranchExists(String),
+
+    /// Worktree already exists for session
+    #[error("worktree already exists: {session_id}")]
+    WorktreeExists {
+        /// Session ID with existing worktree
+        session_id: String,
+    },
+
+    /// Worktree not found for session
+    #[error("worktree not found: {session_id}")]
+    WorktreeNotFound {
+        /// Session ID without worktree
+        session_id: String,
+    },
+
+    /// IO error
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 /// Hooks-related errors
@@ -132,6 +158,45 @@ mod tests {
     fn worktree_error_invalid_path_display() {
         let err = WorktreeError::InvalidPath(PathBuf::from("/invalid/path"));
         assert!(err.to_string().contains("/invalid/path"));
+    }
+
+    #[test]
+    fn worktree_error_not_git_repo_display() {
+        let err = WorktreeError::NotGitRepo(PathBuf::from("/not/a/repo"));
+        assert!(err.to_string().contains("not a git repository"));
+        assert!(err.to_string().contains("/not/a/repo"));
+    }
+
+    #[test]
+    fn worktree_error_branch_exists_display() {
+        let err = WorktreeError::BranchExists("jinba/session-123".to_string());
+        assert!(err.to_string().contains("branch already exists"));
+        assert!(err.to_string().contains("jinba/session-123"));
+    }
+
+    #[test]
+    fn worktree_error_worktree_exists_display() {
+        let err = WorktreeError::WorktreeExists {
+            session_id: "session-123".to_string(),
+        };
+        assert!(err.to_string().contains("worktree already exists"));
+        assert!(err.to_string().contains("session-123"));
+    }
+
+    #[test]
+    fn worktree_error_worktree_not_found_display() {
+        let err = WorktreeError::WorktreeNotFound {
+            session_id: "session-456".to_string(),
+        };
+        assert!(err.to_string().contains("worktree not found"));
+        assert!(err.to_string().contains("session-456"));
+    }
+
+    #[test]
+    fn worktree_error_io_display() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
+        let err = WorktreeError::Io(io_err);
+        assert!(err.to_string().contains("IO error"));
     }
 
     #[test]

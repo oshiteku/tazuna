@@ -1,0 +1,397 @@
+//! Native git worktree implementation.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::config::WorktreeConfig;
+use crate::error::WorktreeError;
+
+use super::{WorktreeInfo, WorktreeManager};
+
+/// Native worktree manager using git CLI
+#[derive(Debug)]
+pub struct NativeWorktreeManager {
+    repo_root: PathBuf,
+    config: WorktreeConfig,
+}
+
+impl NativeWorktreeManager {
+    /// Create a new manager at the specified repository root
+    ///
+    /// # Errors
+    /// Returns `NotGitRepo` if the path is not a git repository
+    pub fn new(repo_root: PathBuf, config: WorktreeConfig) -> Result<Self, WorktreeError> {
+        let git_dir = repo_root.join(".git");
+        if !git_dir.exists() {
+            return Err(WorktreeError::NotGitRepo(repo_root));
+        }
+        Ok(Self { repo_root, config })
+    }
+
+    /// Discover the repository root from the current directory
+    ///
+    /// # Errors
+    /// Returns `NotGitRepo` if not inside a git repository
+    pub fn discover(config: WorktreeConfig) -> Result<Self, WorktreeError> {
+        let output = Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .output()?;
+
+        if !output.status.success() {
+            let cwd = std::env::current_dir()?;
+            return Err(WorktreeError::NotGitRepo(cwd));
+        }
+
+        let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Self::new(PathBuf::from(root), config)
+    }
+
+    /// Get the repository root path
+    #[must_use]
+    pub fn repo_root(&self) -> &PathBuf {
+        &self.repo_root
+    }
+
+    /// Generate branch name from session ID
+    fn branch_name(&self, session_id: &str, custom: Option<&str>) -> String {
+        custom.map_or_else(
+            || format!("{}{}", self.config.branch_prefix, session_id),
+            String::from,
+        )
+    }
+}
+
+impl WorktreeManager for NativeWorktreeManager {
+    fn create_worktree(
+        &self,
+        session_id: &str,
+        branch_name: Option<&str>,
+    ) -> Result<PathBuf, WorktreeError> {
+        let worktree_path = self.worktree_path(session_id);
+        let branch = self.branch_name(session_id, branch_name);
+
+        // Ensure .jinba/worktrees/ exists
+        let parent = worktree_path
+            .parent()
+            .ok_or_else(|| WorktreeError::InvalidPath(worktree_path.clone()))?;
+        fs::create_dir_all(parent)?;
+
+        // Check if worktree already exists
+        if worktree_path.exists() {
+            return Err(WorktreeError::WorktreeExists {
+                session_id: session_id.to_string(),
+            });
+        }
+
+        // git worktree add -b <branch> <path>
+        let output = Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["worktree", "add", "-b", &branch])
+            .arg(&worktree_path)
+            .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("already exists") {
+                return Err(WorktreeError::BranchExists(branch));
+            }
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(worktree_path)
+    }
+
+    fn remove_worktree(&self, session_id: &str) -> Result<(), WorktreeError> {
+        let worktree_path = self.worktree_path(session_id);
+
+        // Check if worktree exists
+        if !worktree_path.exists() {
+            return Err(WorktreeError::WorktreeNotFound {
+                session_id: session_id.to_string(),
+            });
+        }
+
+        // git worktree remove --force <path>
+        let output = Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["worktree", "remove", "--force"])
+            .arg(&worktree_path)
+            .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(())
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, WorktreeError> {
+        let output = Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["worktree", "list", "--porcelain"])
+            .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let jinba_worktrees_dir = self.repo_root.join(".jinba").join("worktrees");
+
+        let mut worktrees = Vec::new();
+        let mut current_path: Option<PathBuf> = None;
+        let mut current_branch: Option<String> = None;
+
+        let try_push_worktree =
+            |worktrees: &mut Vec<WorktreeInfo>, path: PathBuf, branch: String| {
+                if path.starts_with(&jinba_worktrees_dir)
+                    && let Some(session_id) = path.file_name().and_then(|s| s.to_str())
+                {
+                    worktrees.push(WorktreeInfo {
+                        session_id: session_id.to_string(),
+                        path,
+                        branch,
+                    });
+                }
+            };
+
+        for line in stdout.lines() {
+            if let Some(path_str) = line.strip_prefix("worktree ") {
+                // Save previous worktree if it was in .jinba/worktrees/
+                if let (Some(path), Some(branch)) = (current_path.take(), current_branch.take()) {
+                    try_push_worktree(&mut worktrees, path, branch);
+                }
+                current_path = Some(PathBuf::from(path_str));
+            } else if let Some(branch_ref) = line.strip_prefix("branch ") {
+                // Extract branch name from refs/heads/<branch>
+                current_branch = Some(
+                    branch_ref
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(branch_ref)
+                        .to_string(),
+                );
+            }
+        }
+
+        // Handle last worktree
+        if let (Some(path), Some(branch)) = (current_path, current_branch) {
+            try_push_worktree(&mut worktrees, path, branch);
+        }
+
+        Ok(worktrees)
+    }
+
+    fn is_git_repo(&self) -> bool {
+        self.repo_root.join(".git").exists()
+    }
+
+    fn worktree_path(&self, session_id: &str) -> PathBuf {
+        self.repo_root
+            .join(".jinba")
+            .join("worktrees")
+            .join(session_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use tempfile::TempDir;
+
+    fn setup_git_repo() -> TempDir {
+        let temp_dir = TempDir::new().expect("failed to create temp dir");
+
+        // git init
+        Command::new("git")
+            .args(["init"])
+            .current_dir(temp_dir.path())
+            .output()
+            .expect("failed to git init");
+
+        // Configure git user for commits
+        Command::new("git")
+            .args(["config", "user.email", "test@test.com"])
+            .current_dir(temp_dir.path())
+            .output()
+            .expect("failed to set git email");
+
+        Command::new("git")
+            .args(["config", "user.name", "Test User"])
+            .current_dir(temp_dir.path())
+            .output()
+            .expect("failed to set git name");
+
+        // Initial commit (required for worktree)
+        Command::new("git")
+            .args(["commit", "--allow-empty", "-m", "init"])
+            .current_dir(temp_dir.path())
+            .output()
+            .expect("failed to create initial commit");
+
+        temp_dir
+    }
+
+    #[test]
+    fn new_not_git_repo() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = WorktreeConfig::default();
+        let result = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config);
+        assert!(matches!(result, Err(WorktreeError::NotGitRepo(_))));
+    }
+
+    #[test]
+    fn new_valid_repo() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config);
+        assert!(manager.is_ok());
+    }
+
+    #[test]
+    fn worktree_path_format() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let path = manager.worktree_path("session-123");
+        assert_eq!(path, temp_dir.path().join(".jinba/worktrees/session-123"));
+    }
+
+    #[test]
+    fn create_worktree_success() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let path = manager.create_worktree("test-session", None).unwrap();
+
+        assert!(path.exists());
+        assert!(path.join(".git").exists()); // worktree marker
+        assert_eq!(path, temp_dir.path().join(".jinba/worktrees/test-session"));
+    }
+
+    #[test]
+    fn create_worktree_custom_branch() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        manager
+            .create_worktree("test-session", Some("feature/custom"))
+            .unwrap();
+
+        let worktrees = manager.list_worktrees().unwrap();
+        assert_eq!(worktrees.len(), 1);
+        assert_eq!(worktrees[0].branch, "feature/custom");
+    }
+
+    #[test]
+    fn create_worktree_duplicate_session() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        manager.create_worktree("test-session", None).unwrap();
+        let result = manager.create_worktree("test-session", None);
+
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreeExists { session_id }) if session_id == "test-session"
+        ));
+    }
+
+    #[test]
+    fn create_worktree_branch_exists() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        // Create first worktree with default branch
+        manager.create_worktree("session-1", None).unwrap();
+
+        // Try to create second worktree with same branch name
+        let result = manager.create_worktree("session-2", Some("jinba/session-1"));
+        assert!(matches!(result, Err(WorktreeError::BranchExists(_))));
+    }
+
+    #[test]
+    fn remove_worktree_success() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let path = manager.create_worktree("test-session", None).unwrap();
+        assert!(path.exists());
+
+        manager.remove_worktree("test-session").unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn remove_worktree_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.remove_worktree("nonexistent");
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreeNotFound { session_id }) if session_id == "nonexistent"
+        ));
+    }
+
+    #[test]
+    fn list_worktrees_empty() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let worktrees = manager.list_worktrees().unwrap();
+        assert!(worktrees.is_empty());
+    }
+
+    #[test]
+    fn list_worktrees_multiple() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        manager.create_worktree("session-1", None).unwrap();
+        manager.create_worktree("session-2", None).unwrap();
+
+        let worktrees = manager.list_worktrees().unwrap();
+        assert_eq!(worktrees.len(), 2);
+
+        let session_ids: Vec<_> = worktrees.iter().map(|w| w.session_id.as_str()).collect();
+        assert!(session_ids.contains(&"session-1"));
+        assert!(session_ids.contains(&"session-2"));
+    }
+
+    #[test]
+    fn is_git_repo_true() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        assert!(manager.is_git_repo());
+    }
+
+    #[test]
+    fn branch_naming_with_config_prefix() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig {
+            auto_cleanup: false,
+            branch_prefix: "wt/".to_string(),
+        };
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        manager.create_worktree("test", None).unwrap();
+
+        let worktrees = manager.list_worktrees().unwrap();
+        assert_eq!(worktrees[0].branch, "wt/test");
+    }
+}
