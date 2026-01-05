@@ -2,7 +2,7 @@
 //!
 //! TUI tool for managing multiple Claude Code sessions in parallel.
 
-use std::io::stdout;
+use std::io::{stdout, Stdout};
 
 use anyhow::Result;
 use crossterm::{
@@ -16,8 +16,32 @@ use tokio::sync::mpsc;
 use jinba::tui::TuiApp;
 use jinba::{Config, NativePty, SessionManager};
 
+/// Guard to ensure terminal cleanup on drop
+struct TerminalGuard {
+    stdout: Stdout,
+}
+
+impl TerminalGuard {
+    fn new() -> Result<Self> {
+        enable_raw_mode()?;
+        let mut stdout = stdout();
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+        Ok(Self { stdout })
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(self.stdout, LeaveAlternateScreen, DisableMouseCapture);
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Initialize tracing
+    tracing_subscriber::fmt::init();
+
     // Load configuration
     let config = Config::load()?;
 
@@ -32,11 +56,9 @@ async fn main() -> Result<()> {
     let manager = SessionManager::new(config.session.max_sessions, pty, event_tx);
     tokio::spawn(manager.run(cmd_rx));
 
-    // Setup terminal
-    enable_raw_mode()?;
-    let mut stdout = stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
+    // Setup terminal with cleanup guard
+    let _guard = TerminalGuard::new()?;
+    let backend = CrosstermBackend::new(stdout());
     let mut terminal = Terminal::new(backend)?;
 
     // Get initial terminal size
@@ -49,13 +71,7 @@ async fn main() -> Result<()> {
     // Run TUI
     let result = app.run(event_rx, &mut terminal).await;
 
-    // Cleanup terminal
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
+    // Show cursor before exit
     terminal.show_cursor()?;
 
     result

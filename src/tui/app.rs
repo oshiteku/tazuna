@@ -23,6 +23,9 @@ use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
 use crate::tui::terminal::TerminalView;
 
+/// Approximate tab width for mouse click detection
+const TAB_WIDTH: u16 = 15;
+
 /// Application state machine
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppState {
@@ -195,7 +198,7 @@ impl TuiApp {
                     // Forward other Ctrl combinations to session
                     if let KeyCode::Char(c) = key.code {
                         // Ctrl+char sends ASCII 1-26 (Ctrl+a=1, Ctrl+b=2, etc.)
-                        let ctrl_code = (c.to_ascii_lowercase() as u8).saturating_sub(b'a' - 1);
+                        let ctrl_code = c.to_ascii_lowercase() as u8 - b'a' + 1;
                         Some(AppAction::SendInput(vec![ctrl_code]))
                     } else {
                         None
@@ -255,8 +258,7 @@ impl TuiApp {
                 // Check if click is on tab bar (first row)
                 if mouse.row == 0 && self.state == AppState::Normal {
                     // Calculate which tab was clicked (simplified)
-                    let tab_width = 15u16; // Approximate tab width
-                    let idx = (mouse.column / tab_width) as usize;
+                    let idx = (mouse.column / TAB_WIDTH) as usize;
                     if idx < self.sessions.len() {
                         return Some(AppAction::SwitchSession(idx));
                     }
@@ -394,14 +396,16 @@ impl TuiApp {
     }
 
     async fn send_input(&mut self, data: &[u8]) {
-        if let Some(session) = self.sessions.get(self.active_idx) {
-            let _ = self
+        if let Some(session) = self.sessions.get(self.active_idx)
+            && let Err(e) = self
                 .cmd_tx
                 .send(SessionCommand::SendInput {
                     id: session.id,
                     data: data.to_vec(),
                 })
-                .await;
+                .await
+        {
+            tracing::error!("Failed to send input: {e}");
         }
     }
 
