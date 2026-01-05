@@ -58,10 +58,8 @@ jobs:
           tool: cargo-tarpaulin
 
       - name: Run coverage
-        run: cargo tarpaulin --out xml --skip-clean
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          files: cobertura.xml
-          fail_ci_if_error: false
+        run: |
+          echo "## 📊 Coverage Report" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cargo tarpaulin --skip-clean 2>&1 | tail -20 >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
