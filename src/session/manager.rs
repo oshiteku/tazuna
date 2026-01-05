@@ -24,6 +24,10 @@ pub enum SessionCommand {
         args: Vec<String>,
         /// Working directory
         cwd: Option<PathBuf>,
+        /// Terminal rows
+        rows: u16,
+        /// Terminal columns
+        cols: u16,
         /// Response channel
         response_tx: oneshot::Sender<Result<SessionId, SessionError>>,
     },
@@ -131,9 +135,11 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
                     cmd,
                     args,
                     cwd,
+                    rows,
+                    cols,
                     response_tx,
                 } => {
-                    let result = self.handle_create(cmd, args, cwd).await;
+                    let result = self.handle_create(cmd, args, cwd, rows, cols).await;
                     let _ = response_tx.send(result);
                 }
                 SessionCommand::Terminate { id, response_tx } => {
@@ -160,6 +166,8 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         cmd: String,
         args: Vec<String>,
         cwd: Option<PathBuf>,
+        rows: u16,
+        cols: u16,
     ) -> Result<SessionId, SessionError> {
         // Check session limit
         if self.sessions.len() >= self.max_sessions {
@@ -174,6 +182,8 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
 
         // Spawn PTY
         let config = PtyConfig {
+            rows,
+            cols,
             cmd,
             args,
             cwd,
@@ -349,6 +359,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -388,6 +400,8 @@ mod tests {
                 cmd: "test1".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -401,6 +415,8 @@ mod tests {
                 cmd: "test2".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -427,6 +443,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -497,6 +515,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -540,6 +560,8 @@ mod tests {
                     cmd: name.to_string(),
                     args: vec![],
                     cwd: None,
+                    rows: 24,
+                    cols: 80,
                     response_tx,
                 })
                 .await
@@ -578,6 +600,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -621,6 +645,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await
@@ -667,6 +693,8 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: 24,
+                cols: 80,
                 response_tx,
             })
             .await

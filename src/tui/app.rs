@@ -63,6 +63,8 @@ pub enum AppAction {
     SendInput(Vec<u8>),
     /// Scroll terminal view
     Scroll(i32),
+    /// Resize terminal
+    ResizeTerminal(u16, u16),
     /// Select next item in popup
     SelectNext,
     /// Select previous item in popup
@@ -152,7 +154,7 @@ impl TuiApp {
         self.should_quit
     }
 
-    /// Set terminal size
+    /// Set terminal size (sync version for initial setup)
     pub fn set_size(&mut self, rows: u16, cols: u16) {
         self.size = (rows, cols);
         // Resize all terminal buffers
@@ -161,15 +163,32 @@ impl TuiApp {
         }
     }
 
+    /// Resize terminal and forward to PTY processes
+    async fn resize_terminal(&mut self, rows: u16, cols: u16) {
+        self.size = (rows, cols);
+        // Resize vt100 parsers
+        for parser in self.terminal_buffers.values_mut() {
+            parser.set_size(rows, cols);
+        }
+        // Forward resize to PTY processes
+        for session in &self.sessions {
+            let _ = self
+                .cmd_tx
+                .send(SessionCommand::Resize {
+                    id: session.id,
+                    rows,
+                    cols,
+                })
+                .await;
+        }
+    }
+
     /// Handle crossterm event
     pub fn handle_event(&mut self, event: &Event) -> Option<AppAction> {
         match event {
             Event::Key(key) => self.handle_key(*key),
             Event::Mouse(mouse) => self.handle_mouse(*mouse),
-            Event::Resize(cols, rows) => {
-                self.set_size(*rows, *cols);
-                None
-            }
+            Event::Resize(cols, rows) => Some(AppAction::ResizeTerminal(*rows, *cols)),
             _ => None,
         }
     }
@@ -309,6 +328,9 @@ impl TuiApp {
             AppAction::Scroll(delta) => {
                 self.scroll(delta);
             }
+            AppAction::ResizeTerminal(rows, cols) => {
+                self.resize_terminal(rows, cols).await;
+            }
             AppAction::SelectNext => {
                 self.select_next();
             }
@@ -335,6 +357,8 @@ impl TuiApp {
                 cmd: "claude".to_string(),
                 args: vec![],
                 cwd: None,
+                rows: self.size.0,
+                cols: self.size.1,
                 response_tx,
             })
             .await
