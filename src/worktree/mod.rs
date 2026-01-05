@@ -107,9 +107,10 @@ pub mod mock {
             }
 
             let path = self.worktree_path(session_id);
-            let branch = branch_name
-                .map(String::from)
-                .unwrap_or_else(|| format!("{}{}", self.branch_prefix, session_id));
+            let branch = branch_name.map_or_else(
+                || format!("{}{}", self.branch_prefix, session_id),
+                String::from,
+            );
 
             worktrees.insert(
                 session_id.to_string(),
@@ -161,6 +162,7 @@ pub mod mock {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::mock::MockWorktreeManager;
     use super::*;

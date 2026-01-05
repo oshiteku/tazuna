@@ -197,6 +197,8 @@ impl WorktreeManager for NativeWorktreeManager {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use std::process::Command;
