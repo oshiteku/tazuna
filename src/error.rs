@@ -94,6 +94,10 @@ pub enum WorktreeError {
     /// IO error
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// Invalid session ID
+    #[error("invalid session ID: {0}")]
+    InvalidSessionId(String),
 }
 
 /// Hooks-related errors
@@ -197,6 +201,13 @@ mod tests {
         let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
         let err = WorktreeError::Io(io_err);
         assert!(err.to_string().contains("IO error"));
+    }
+
+    #[test]
+    fn worktree_error_invalid_session_id_display() {
+        let err = WorktreeError::InvalidSessionId("../bad".to_string());
+        assert!(err.to_string().contains("invalid session ID"));
+        assert!(err.to_string().contains("../bad"));
     }
 
     #[test]

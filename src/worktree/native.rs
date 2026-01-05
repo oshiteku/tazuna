@@ -20,10 +20,15 @@ impl NativeWorktreeManager {
     /// Create a new manager at the specified repository root
     ///
     /// # Errors
-    /// Returns `NotGitRepo` if the path is not a git repository
+    /// - `NotGitRepo` if the path is not a git repository
+    /// - `Io` if git command fails to execute
     pub fn new(repo_root: PathBuf, config: WorktreeConfig) -> Result<Self, WorktreeError> {
-        let git_dir = repo_root.join(".git");
-        if !git_dir.exists() {
+        let output = Command::new("git")
+            .args(["rev-parse", "--git-dir"])
+            .current_dir(&repo_root)
+            .output()?;
+
+        if !output.status.success() {
             return Err(WorktreeError::NotGitRepo(repo_root));
         }
         Ok(Self { repo_root, config })
@@ -32,7 +37,8 @@ impl NativeWorktreeManager {
     /// Discover the repository root from the current directory
     ///
     /// # Errors
-    /// Returns `NotGitRepo` if not inside a git repository
+    /// - `NotGitRepo` if not inside a git repository
+    /// - `Io` if git command or `current_dir()` fails
     pub fn discover(config: WorktreeConfig) -> Result<Self, WorktreeError> {
         let output = Command::new("git")
             .args(["rev-parse", "--show-toplevel"])
@@ -62,12 +68,49 @@ impl NativeWorktreeManager {
     }
 }
 
+/// Characters invalid for session IDs (git-invalid + space)
+const INVALID_SESSION_CHARS: &[char] = &['~', '^', ':', '?', '*', '[', ']', ' '];
+
+/// Validate session ID for safe use in paths and git branches
+///
+/// Returns `InvalidSessionId` if:
+/// - Empty
+/// - Contains path separators (`/`, `\`, `..`)
+/// - Contains git-invalid characters (`~`, `^`, `:`, `?`, `*`, `[`, `]`, space, control chars)
+fn validate_session_id(session_id: &str) -> Result<(), WorktreeError> {
+    if session_id.is_empty() {
+        return Err(WorktreeError::InvalidSessionId(
+            "session ID cannot be empty".to_string(),
+        ));
+    }
+
+    // Check for path traversal and separators
+    if session_id.contains('/') || session_id.contains('\\') || session_id.contains("..") {
+        return Err(WorktreeError::InvalidSessionId(format!(
+            "session ID contains path separators: {session_id}"
+        )));
+    }
+
+    // Check for git-invalid characters and control chars
+    for c in session_id.chars() {
+        if INVALID_SESSION_CHARS.contains(&c) || c.is_ascii_control() {
+            return Err(WorktreeError::InvalidSessionId(format!(
+                "session ID contains invalid character '{c}': {session_id}"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 impl WorktreeManager for NativeWorktreeManager {
     fn create_worktree(
         &self,
         session_id: &str,
         branch_name: Option<&str>,
     ) -> Result<PathBuf, WorktreeError> {
+        validate_session_id(session_id)?;
+
         let worktree_path = self.worktree_path(session_id);
         let branch = self.branch_name(session_id, branch_name);
 
@@ -146,14 +189,15 @@ impl WorktreeManager for NativeWorktreeManager {
         let mut current_branch: Option<String> = None;
 
         let try_push_worktree =
-            |worktrees: &mut Vec<WorktreeInfo>, path: PathBuf, branch: String| {
+            |worktrees: &mut Vec<WorktreeInfo>, path: PathBuf, branch: Option<String>| {
                 if path.starts_with(&jinba_worktrees_dir)
                     && let Some(session_id) = path.file_name().and_then(|s| s.to_str())
                 {
                     worktrees.push(WorktreeInfo {
                         session_id: session_id.to_string(),
                         path,
-                        branch,
+                        // Use "HEAD" for detached HEAD state
+                        branch: branch.unwrap_or_else(|| "HEAD".to_string()),
                     });
                 }
             };
@@ -161,10 +205,11 @@ impl WorktreeManager for NativeWorktreeManager {
         for line in stdout.lines() {
             if let Some(path_str) = line.strip_prefix("worktree ") {
                 // Save previous worktree if it was in .jinba/worktrees/
-                if let (Some(path), Some(branch)) = (current_path.take(), current_branch.take()) {
-                    try_push_worktree(&mut worktrees, path, branch);
+                if let Some(path) = current_path.take() {
+                    try_push_worktree(&mut worktrees, path, current_branch.take());
                 }
                 current_path = Some(PathBuf::from(path_str));
+                current_branch = None;
             } else if let Some(branch_ref) = line.strip_prefix("branch ") {
                 // Extract branch name from refs/heads/<branch>
                 current_branch = Some(
@@ -177,15 +222,19 @@ impl WorktreeManager for NativeWorktreeManager {
         }
 
         // Handle last worktree
-        if let (Some(path), Some(branch)) = (current_path, current_branch) {
-            try_push_worktree(&mut worktrees, path, branch);
+        if let Some(path) = current_path {
+            try_push_worktree(&mut worktrees, path, current_branch);
         }
 
         Ok(worktrees)
     }
 
     fn is_git_repo(&self) -> bool {
-        self.repo_root.join(".git").exists()
+        Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["rev-parse", "--git-dir"])
+            .output()
+            .is_ok_and(|output| output.status.success())
     }
 
     fn worktree_path(&self, session_id: &str) -> PathBuf {
@@ -395,5 +444,60 @@ mod tests {
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees[0].branch, "wt/test");
+    }
+
+    #[test]
+    fn validate_session_id_empty() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.create_worktree("", None);
+        assert!(matches!(result, Err(WorktreeError::InvalidSessionId(_))));
+    }
+
+    #[test]
+    fn validate_session_id_path_separator() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.create_worktree("../evil", None);
+        assert!(matches!(result, Err(WorktreeError::InvalidSessionId(_))));
+
+        let result = manager.create_worktree("foo/bar", None);
+        assert!(matches!(result, Err(WorktreeError::InvalidSessionId(_))));
+    }
+
+    #[test]
+    fn validate_session_id_git_invalid_chars() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        for invalid in ["a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a]b", "a b"] {
+            let result = manager.create_worktree(invalid, None);
+            assert!(
+                matches!(result, Err(WorktreeError::InvalidSessionId(_))),
+                "expected InvalidSessionId for '{invalid}'"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_session_id_valid() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        // Valid session IDs
+        let result = manager.create_worktree("valid-session-123", None);
+        assert!(result.is_ok());
+
+        let result = manager.create_worktree("session_with_underscores", None);
+        assert!(result.is_ok());
+
+        let result = manager.create_worktree("SessionWithCaps", None);
+        assert!(result.is_ok());
     }
 }
