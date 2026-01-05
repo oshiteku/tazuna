@@ -14,7 +14,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use tokio::sync::mpsc;
 
 use jinba::tui::TuiApp;
-use jinba::{Config, NativePty, SessionManager};
+use jinba::{Config, NativePty, NativeWorktreeManager, SessionManager};
 
 /// Guard to ensure terminal cleanup on drop
 struct TerminalGuard {
@@ -52,8 +52,18 @@ async fn main() -> Result<()> {
     // Create PTY handle
     let pty = NativePty::new();
 
+    // Create worktree manager (None if not in git repo)
+    let cwd = std::env::current_dir()?;
+    let worktree = NativeWorktreeManager::new(cwd, config.worktree.clone()).ok();
+
     // Spawn SessionManager in background
-    let manager = SessionManager::new(config.session.max_sessions, pty, event_tx);
+    let manager = SessionManager::new(
+        config.session.max_sessions,
+        pty,
+        worktree,
+        config.worktree.auto_cleanup,
+        event_tx,
+    );
     tokio::spawn(manager.run(cmd_rx));
 
     // Setup terminal with cleanup guard

@@ -12,6 +12,7 @@ use crate::error::SessionError;
 use crate::session::osc::OscParser;
 use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
 use crate::session::{Session, SessionId, SessionStatus};
+use crate::worktree::WorktreeManager;
 
 /// Commands sent to `SessionManager`
 #[derive(Debug)]
@@ -108,21 +109,31 @@ struct SessionState<W> {
 }
 
 /// Central session orchestrator
-pub struct SessionManager<P: PtyHandle> {
+pub struct SessionManager<P: PtyHandle, W: WorktreeManager> {
     sessions: HashMap<SessionId, SessionState<P::Writer>>,
     max_sessions: usize,
     pty: Arc<P>,
+    worktree: Option<Arc<W>>,
+    auto_cleanup: bool,
     event_tx: mpsc::Sender<SessionEvent>,
 }
 
-impl<P: PtyHandle + 'static> SessionManager<P> {
+impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> {
     /// Create new session manager
     #[must_use]
-    pub fn new(max_sessions: usize, pty: P, event_tx: mpsc::Sender<SessionEvent>) -> Self {
+    pub fn new(
+        max_sessions: usize,
+        pty: P,
+        worktree: Option<W>,
+        auto_cleanup: bool,
+        event_tx: mpsc::Sender<SessionEvent>,
+    ) -> Self {
         Self {
             sessions: HashMap::new(),
             max_sessions,
             pty: Arc::new(pty),
+            worktree: worktree.map(Arc::new),
+            auto_cleanup,
             event_tx,
         }
     }
@@ -179,6 +190,23 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         // Create session
         let mut session = Session::new(&cmd);
         let id = session.id;
+
+        // Determine working directory
+        let cwd = if let Some(explicit_cwd) = cwd {
+            // Explicit cwd override
+            Some(explicit_cwd)
+        } else if let Some(ref wt) = self.worktree {
+            // Create worktree and use its path
+            match wt.create_worktree(&id.to_string(), None) {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    tracing::warn!("Failed to create worktree: {e}, using current_dir");
+                    std::env::current_dir().ok()
+                }
+            }
+        } else {
+            std::env::current_dir().ok()
+        };
 
         // Spawn PTY
         let config = PtyConfig {
@@ -237,6 +265,14 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         // Signal reader task to shutdown
         if let Some(shutdown_tx) = state.shutdown_tx.take() {
             let _ = shutdown_tx.send(());
+        }
+
+        // Cleanup worktree if enabled
+        if self.auto_cleanup
+            && let Some(ref wt) = self.worktree
+            && let Err(e) = wt.remove_worktree(&id.to_string())
+        {
+            tracing::warn!("Failed to remove worktree: {e}");
         }
 
         // Remove session
@@ -340,6 +376,21 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
 mod tests {
     use super::*;
     use crate::session::pty::mock::MockPty;
+    use crate::worktree::mock::MockWorktreeManager;
+
+    type TestManager = SessionManager<MockPty, MockWorktreeManager>;
+
+    fn create_test_manager(pty: MockPty, event_tx: mpsc::Sender<SessionEvent>) -> TestManager {
+        SessionManager::new(10, pty, None, false, event_tx)
+    }
+
+    fn create_test_manager_with_limit(
+        max: usize,
+        pty: MockPty,
+        event_tx: mpsc::Sender<SessionEvent>,
+    ) -> TestManager {
+        SessionManager::new(max, pty, None, false, event_tx)
+    }
 
     #[tokio::test]
     async fn create_session_success() {
@@ -347,7 +398,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         // Spawn manager
         tokio::spawn(manager.run(cmd_rx));
@@ -389,7 +440,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(1, pty, event_tx);
+        let manager = create_test_manager_with_limit(1, pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -432,7 +483,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -478,7 +529,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -504,7 +555,7 @@ mod tests {
 
         let pty = MockPty::new();
         let pty_clone = pty.clone();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -548,7 +599,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -589,7 +640,7 @@ mod tests {
 
         let pty = MockPty::new();
         let pty_clone = pty.clone();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -634,7 +685,7 @@ mod tests {
 
         let pty = MockPty::new();
         let pty_clone = pty.clone();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -682,7 +733,7 @@ mod tests {
 
         let pty = MockPty::new();
         let pty_clone = pty.clone();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -740,7 +791,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -764,7 +815,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let pty = MockPty::new();
-        let manager = SessionManager::new(10, pty, event_tx);
+        let manager = create_test_manager(pty, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
