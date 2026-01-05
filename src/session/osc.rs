@@ -1,8 +1,10 @@
 //! OSC sequence parser for terminal title extraction.
 //!
 //! Supports:
-//! - `ESC ] 0 ; <title> BEL` (0x07)
-//! - `ESC ] 0 ; <title> ST` (ESC \)
+//! - `ESC ] Ps ; <title> BEL` (0x07)
+//! - `ESC ] Ps ; <title> ST` (ESC \)
+//!
+//! where `Ps` is 0, 1, or 2 (window/icon title).
 
 /// OSC parser states
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -145,6 +147,7 @@ trait Pipe: Sized {
 impl<T> Pipe for T {}
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
