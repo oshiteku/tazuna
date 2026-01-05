@@ -29,3 +29,4 @@ Comment on issue via `gh issue comment` after each logical step:
 - Fetch https://gitmoji.dev/api/gitmojis to select appropriate prefix
 - Stage files explicitly (no `git add .`)
 - Write clear commit messages
+- One logical change per commit (separate concerns)
