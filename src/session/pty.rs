@@ -76,6 +76,9 @@ pub trait PtyChild: Send {
 
     /// Kill the process
     fn kill(&mut self) -> io::Result<()>;
+
+    /// Resize terminal
+    fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()>;
 }
 
 /// Result type for PTY spawn operation
@@ -227,6 +230,7 @@ pub mod mock {
     /// Mock child process
     pub struct MockChild {
         exit_code: Arc<Mutex<Option<i32>>>,
+        size: Arc<Mutex<(u16, u16)>>,
     }
 
     impl PtyChild for MockChild {
@@ -242,6 +246,13 @@ pub mod mock {
             }
             Ok(())
         }
+
+        fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
+            if let Ok(mut size) = self.size.lock() {
+                *size = (rows, cols);
+            }
+            Ok(())
+        }
     }
 
     impl PtyHandle for MockPty {
@@ -254,6 +265,7 @@ pub mod mock {
                 MockWriter(Arc::clone(&self.input)),
                 Box::new(MockChild {
                     exit_code: Arc::clone(&self.exit_code),
+                    size: Arc::clone(&self.size),
                 }),
             ))
         }
@@ -337,12 +349,13 @@ pub mod mock {
 pub mod native {
     use super::{PtyChild, PtyConfig, PtyHandle, Read, SpawnResult, Write, io};
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::sync::Mutex;
 
     /// Native PTY using portable-pty crate
+    ///
+    /// Each spawn creates an independent PTY. Resize operations are handled
+    /// through `PtyChild::resize()` on the returned child handle.
     pub struct NativePty {
         system: Box<dyn portable_pty::PtySystem + Send>,
-        master: Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>,
     }
 
     // SAFETY: PtySystem operations are internally synchronized
@@ -354,7 +367,6 @@ pub mod native {
         pub fn new() -> Self {
             Self {
                 system: native_pty_system(),
-                master: Mutex::new(None),
             }
         }
     }
@@ -394,12 +406,19 @@ pub mod native {
     /// Native child process wrapper
     pub struct NativeChild {
         child: Box<dyn portable_pty::Child + Send>,
+        master: Box<dyn portable_pty::MasterPty + Send>,
     }
 
     impl PtyChild for NativeChild {
         fn try_wait(&mut self) -> io::Result<Option<i32>> {
             match self.child.try_wait() {
-                Ok(Some(status)) => Ok(Some(status.exit_code().try_into().unwrap_or(1))),
+                Ok(Some(status)) => {
+                    let raw = status.exit_code();
+                    let code: i32 = raw.try_into().map_err(|_| {
+                        io::Error::other(format!("exit code {raw} out of i32 range"))
+                    })?;
+                    Ok(Some(code))
+                }
                 Ok(None) => Ok(None),
                 Err(e) => Err(io::Error::other(e.to_string())),
             }
@@ -408,6 +427,18 @@ pub mod native {
         fn kill(&mut self) -> io::Result<()> {
             self.child
                 .kill()
+                .map_err(|e| io::Error::other(e.to_string()))
+        }
+
+        fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
+            let size = PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            };
+            self.master
+                .resize(size)
                 .map_err(|e| io::Error::other(e.to_string()))
         }
     }
@@ -455,33 +486,18 @@ pub mod native {
                 .take_writer()
                 .map_err(|e| io::Error::other(e.to_string()))?;
 
-            // Store master for resize operations
-            if let Ok(mut master) = self.master.lock() {
-                *master = Some(pair.master);
-            }
-
             Ok((
                 NativeReader { reader },
                 NativeWriter { writer },
-                Box::new(NativeChild { child }),
+                Box::new(NativeChild {
+                    child,
+                    master: pair.master,
+                }),
             ))
         }
 
-        fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
-            let size = PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            };
-
-            if let Ok(master) = self.master.lock()
-                && let Some(ref m) = *master
-            {
-                m.resize(size)
-                    .map_err(|e| io::Error::other(e.to_string()))?;
-            }
-
+        /// No-op: resize is handled per-session via `PtyChild::resize()`
+        fn resize(&self, _rows: u16, _cols: u16) -> io::Result<()> {
             Ok(())
         }
     }
