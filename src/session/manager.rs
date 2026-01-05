@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -99,7 +99,7 @@ pub enum SessionEvent {
 struct SessionState<W> {
     session: Session,
     writer: Option<W>,
-    child: Option<Box<dyn PtyChild>>,
+    child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
     shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -187,20 +187,23 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         // Create shutdown channel
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
 
+        // Wrap child in Arc<Mutex> for sharing with reader thread
+        let child = Arc::new(Mutex::new(Some(child)));
+
         // Store session state
         self.sessions.insert(
             id,
             SessionState {
                 session,
                 writer: Some(writer),
-                child: Some(child),
+                child: Arc::clone(&child),
                 shutdown_tx: Some(shutdown_tx),
             },
         );
 
         // Spawn reader thread
         let event_tx = self.event_tx.clone();
-        Self::reader_task(id, reader, event_tx, shutdown_rx);
+        Self::reader_task(id, reader, event_tx, shutdown_rx, child);
 
         // Emit created event
         let _ = self.event_tx.send(SessionEvent::Created { id }).await;
@@ -215,7 +218,9 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
             .ok_or_else(|| SessionError::NotFound { id: id.to_string() })?;
 
         // Kill child process
-        if let Some(ref mut child) = state.child {
+        if let Ok(mut guard) = state.child.lock()
+            && let Some(ref mut child) = *guard
+        {
             let _ = child.kill();
         }
 
@@ -241,8 +246,11 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
     }
 
     fn handle_resize(&mut self, id: SessionId, rows: u16, cols: u16) {
-        if self.sessions.contains_key(&id) {
-            let _ = self.pty.resize(rows, cols);
+        if let Some(state) = self.sessions.get(&id)
+            && let Ok(mut guard) = state.child.lock()
+            && let Some(ref mut child) = *guard
+        {
+            let _ = child.resize(rows, cols);
         }
     }
 
@@ -251,9 +259,10 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         reader: R,
         event_tx: mpsc::Sender<SessionEvent>,
         shutdown_rx: oneshot::Receiver<()>,
+        child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
     ) {
         std::thread::spawn(move || {
-            Self::reader_thread(id, reader, event_tx, shutdown_rx);
+            Self::reader_thread(id, reader, event_tx, shutdown_rx, child);
         });
     }
 
@@ -263,6 +272,7 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
         mut reader: R,
         event_tx: mpsc::Sender<SessionEvent>,
         mut shutdown_rx: oneshot::Receiver<()>,
+        child: Arc<Mutex<Option<Box<dyn PtyChild>>>>,
     ) {
         let mut buf = [0u8; 4096];
         let mut osc_parser = OscParser::new();
@@ -275,11 +285,12 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
 
             match reader.read(&mut buf) {
                 Ok(0) => {
-                    // EOF - process terminated
-                    let _ = event_tx.blocking_send(SessionEvent::Terminated {
-                        id,
-                        exit_code: None,
-                    });
+                    // EOF - get exit code from child process
+                    let exit_code = child
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| guard.as_mut()?.try_wait().ok().flatten());
+                    let _ = event_tx.blocking_send(SessionEvent::Terminated { id, exit_code });
                     break;
                 }
                 Ok(n) => {
@@ -295,10 +306,12 @@ impl<P: PtyHandle + 'static> SessionManager<P> {
                     let _ = event_tx.blocking_send(SessionEvent::Output { id, data });
                 }
                 Err(_) => {
-                    let _ = event_tx.blocking_send(SessionEvent::Terminated {
-                        id,
-                        exit_code: None,
-                    });
+                    // I/O error - get exit code if available
+                    let exit_code = child
+                        .lock()
+                        .ok()
+                        .and_then(|mut guard| guard.as_mut()?.try_wait().ok().flatten());
+                    let _ = event_tx.blocking_send(SessionEvent::Terminated { id, exit_code });
                     break;
                 }
             }
