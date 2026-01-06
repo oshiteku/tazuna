@@ -54,6 +54,7 @@ pub trait WorktreeManager: Send + Sync {
 pub mod mock {
     use super::*;
     use std::collections::HashMap;
+    use std::path::Path;
     use std::sync::Mutex;
 
     /// Mock worktree manager for testing
@@ -69,8 +70,8 @@ pub mod mock {
     impl MockWorktreeManager {
         /// Create a new mock manager
         #[must_use]
-        pub fn new(repo_root: PathBuf, is_repo: bool) -> Self {
-            let repo_name = repo_root
+        pub fn new(repo_root: impl AsRef<Path>, is_repo: bool) -> Self {
+            let repo_name = repo_root.as_ref()
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
