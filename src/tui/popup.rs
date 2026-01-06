@@ -1,6 +1,8 @@
 //! Popup widgets for TUI.
 //!
-//! Provides session list popup and notification popups.
+//! Provides session list popup, workspace popup, and notification popups.
+
+use std::path::PathBuf;
 
 use ratatui::{
     buffer::Buffer,
@@ -11,6 +13,145 @@ use ratatui::{
 };
 
 use crate::tui::tabs::StatusIndicator;
+
+/// Section focus within combined workspace popup
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PopupSection {
+    /// Branch name input field
+    #[default]
+    BranchInput,
+    /// Active sessions list
+    Sessions,
+    /// Available worktrees list
+    Worktrees,
+}
+
+impl PopupSection {
+    /// Move to next section
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::BranchInput => Self::Sessions,
+            Self::Sessions => Self::Worktrees,
+            Self::Worktrees => Self::BranchInput,
+        }
+    }
+
+    /// Move to previous section
+    #[must_use]
+    pub fn prev(self) -> Self {
+        match self {
+            Self::BranchInput => Self::Worktrees,
+            Self::Sessions => Self::BranchInput,
+            Self::Worktrees => Self::Sessions,
+        }
+    }
+}
+
+/// Worktree item for popup display
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeItem {
+    /// Session ID (directory name)
+    pub session_id: String,
+    /// Branch name
+    pub branch: String,
+    /// Full path to worktree
+    pub path: PathBuf,
+}
+
+impl WorktreeItem {
+    /// Create new worktree item
+    #[must_use]
+    pub fn new(session_id: impl Into<String>, branch: impl Into<String>, path: PathBuf) -> Self {
+        Self {
+            session_id: session_id.into(),
+            branch: branch.into(),
+            path,
+        }
+    }
+}
+
+/// Combined workspace popup state
+#[derive(Debug, Default)]
+pub struct WorkspacePopupState {
+    /// Current focus section
+    pub section: PopupSection,
+    /// Branch input buffer
+    pub input: String,
+    /// Cursor position in input
+    pub cursor: usize,
+    /// Session list selection
+    pub session_list: ListState,
+    /// Worktree list selection
+    pub worktree_list: ListState,
+}
+
+impl WorkspacePopupState {
+    /// Create new workspace popup state
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Move to next section
+    pub fn next_section(&mut self) {
+        self.section = self.section.next();
+    }
+
+    /// Move to previous section
+    pub fn prev_section(&mut self) {
+        self.section = self.section.prev();
+    }
+
+    /// Insert character at cursor position
+    pub fn input_char(&mut self, c: char) {
+        self.input.insert(self.cursor, c);
+        self.cursor += c.len_utf8();
+    }
+
+    /// Delete character before cursor (backspace)
+    pub fn input_backspace(&mut self) {
+        if self.cursor > 0 {
+            let prev_char_boundary = self
+                .input
+                .char_indices()
+                .take_while(|(i, _)| *i < self.cursor)
+                .last()
+                .map_or(0, |(i, _)| i);
+            self.input.remove(prev_char_boundary);
+            self.cursor = prev_char_boundary;
+        }
+    }
+
+    /// Move cursor left
+    pub fn cursor_left(&mut self) {
+        if self.cursor > 0 {
+            self.cursor = self
+                .input
+                .char_indices()
+                .take_while(|(i, _)| *i < self.cursor)
+                .last()
+                .map_or(0, |(i, _)| i);
+        }
+    }
+
+    /// Move cursor right
+    pub fn cursor_right(&mut self) {
+        if self.cursor < self.input.len() {
+            self.cursor = self
+                .input
+                .char_indices()
+                .find(|(i, _)| *i > self.cursor)
+                .map_or(self.input.len(), |(i, _)| i);
+        }
+    }
+
+    /// Clear input and reset cursor
+    pub fn clear_input(&mut self) {
+        self.input.clear();
+        self.cursor = 0;
+    }
+}
 
 /// Calculate centered rectangle
 #[must_use]
@@ -186,6 +327,172 @@ impl Widget for ConfirmQuitPopup {
     }
 }
 
+/// Combined workspace popup widget (sessions + worktrees + branch input)
+pub struct WorkspacePopup<'a> {
+    /// Active sessions
+    sessions: &'a [SessionItem],
+    /// Available worktrees
+    worktrees: &'a [WorktreeItem],
+    /// Branch name input
+    input: &'a str,
+    /// Cursor position in input
+    cursor: usize,
+    /// Current focused section
+    section: PopupSection,
+}
+
+impl<'a> WorkspacePopup<'a> {
+    /// Create new workspace popup
+    #[must_use]
+    pub fn new(
+        sessions: &'a [SessionItem],
+        worktrees: &'a [WorktreeItem],
+        input: &'a str,
+        cursor: usize,
+        section: PopupSection,
+    ) -> Self {
+        Self {
+            sessions,
+            worktrees,
+            input,
+            cursor,
+            section,
+        }
+    }
+
+    fn render_input_section(&self, area: Rect, buf: &mut Buffer) {
+        let is_focused = matches!(self.section, PopupSection::BranchInput);
+        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
+
+        let block = Block::default()
+            .title("New Branch (Enter: create)")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_color));
+
+        let inner = block.inner(area);
+        block.render(area, buf);
+
+        if inner.height > 0 && inner.width > 2 {
+            // Render input text
+            let input_style = if is_focused {
+                Style::default().fg(Color::White)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            let line = Line::from(Span::styled(self.input, input_style));
+            buf.set_line(inner.x + 1, inner.y, &line, inner.width.saturating_sub(2));
+
+            // Render cursor if focused
+            if is_focused && inner.width > 1 {
+                #[allow(clippy::cast_possible_truncation)]
+                let cursor_offset = self.cursor as u16;
+                let cursor_x = inner.x + 1 + cursor_offset;
+                if cursor_x < inner.x + inner.width.saturating_sub(1) {
+                    buf[(cursor_x, inner.y)]
+                        .set_style(Style::default().bg(Color::White).fg(Color::Black));
+                }
+            }
+        }
+    }
+
+    fn render_sessions_section(&self, area: Rect, buf: &mut Buffer, state: &mut ListState) {
+        let is_focused = matches!(self.section, PopupSection::Sessions);
+        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
+
+        let items: Vec<ListItem> = self
+            .sessions
+            .iter()
+            .map(|session| {
+                let indicator = Span::styled(
+                    format!("{} ", session.status.symbol()),
+                    Style::default().fg(session.status.color()),
+                );
+                let name = Span::raw(&session.name);
+                ListItem::new(Line::from(vec![indicator, name]))
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title("Active Sessions (Enter: switch)")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(border_color)),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> ");
+
+        StatefulWidget::render(list, area, buf, state);
+    }
+
+    fn render_worktrees_section(&self, area: Rect, buf: &mut Buffer, state: &mut ListState) {
+        let is_focused = matches!(self.section, PopupSection::Worktrees);
+        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
+
+        let items: Vec<ListItem> = self
+            .worktrees
+            .iter()
+            .map(|wt| {
+                let indicator = Span::styled("◆ ", Style::default().fg(Color::Blue));
+                let session_id = Span::styled(
+                    &wt.session_id[..8.min(wt.session_id.len())],
+                    Style::default().fg(Color::Yellow),
+                );
+                let branch = Span::styled(
+                    format!(" ({})", wt.branch),
+                    Style::default().fg(Color::Gray),
+                );
+                ListItem::new(Line::from(vec![indicator, session_id, branch]))
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title("Worktrees (Enter: adopt, d: delete, p: pull)")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(border_color)),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> ");
+
+        StatefulWidget::render(list, area, buf, state);
+    }
+}
+
+impl StatefulWidget for WorkspacePopup<'_> {
+    type State = WorkspacePopupState;
+
+    fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
+        use ratatui::layout::{Constraint, Direction, Layout};
+
+        // Clear background
+        Clear.render(area, buf);
+
+        // Calculate layout: Input(3) | Sessions(40%) | Worktrees(remaining)
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3),      // Input
+                Constraint::Percentage(40), // Sessions
+                Constraint::Min(5),         // Worktrees
+            ])
+            .split(area);
+
+        self.render_input_section(chunks[0], buf);
+        self.render_sessions_section(chunks[1], buf, &mut state.session_list);
+        self.render_worktrees_section(chunks[2], buf, &mut state.worktree_list);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -289,5 +596,279 @@ mod tests {
         assert!(output.contains("Quit"));
         assert!(output.contains("[Y]es"));
         assert!(output.contains("[N]o"));
+    }
+
+    // PopupSection tests
+    #[test]
+    fn popup_section_default_is_branch_input() {
+        assert_eq!(PopupSection::default(), PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn popup_section_next_cycles() {
+        assert_eq!(PopupSection::BranchInput.next(), PopupSection::Sessions);
+        assert_eq!(PopupSection::Sessions.next(), PopupSection::Worktrees);
+        assert_eq!(PopupSection::Worktrees.next(), PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn popup_section_prev_cycles() {
+        assert_eq!(PopupSection::BranchInput.prev(), PopupSection::Worktrees);
+        assert_eq!(PopupSection::Sessions.prev(), PopupSection::BranchInput);
+        assert_eq!(PopupSection::Worktrees.prev(), PopupSection::Sessions);
+    }
+
+    // WorktreeItem tests
+    #[test]
+    fn worktree_item_new() {
+        let item = WorktreeItem::new("abc123", "jinba/abc123", PathBuf::from("/path/to/worktree"));
+        assert_eq!(item.session_id, "abc123");
+        assert_eq!(item.branch, "jinba/abc123");
+        assert_eq!(item.path, PathBuf::from("/path/to/worktree"));
+    }
+
+    // WorkspacePopupState tests
+    #[test]
+    fn workspace_popup_state_default() {
+        let state = WorkspacePopupState::new();
+        assert_eq!(state.section, PopupSection::BranchInput);
+        assert!(state.input.is_empty());
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn workspace_popup_state_section_navigation() {
+        let mut state = WorkspacePopupState::new();
+        assert_eq!(state.section, PopupSection::BranchInput);
+
+        state.next_section();
+        assert_eq!(state.section, PopupSection::Sessions);
+
+        state.next_section();
+        assert_eq!(state.section, PopupSection::Worktrees);
+
+        state.next_section();
+        assert_eq!(state.section, PopupSection::BranchInput);
+
+        state.prev_section();
+        assert_eq!(state.section, PopupSection::Worktrees);
+    }
+
+    #[test]
+    fn workspace_popup_state_input_char() {
+        let mut state = WorkspacePopupState::new();
+        state.input_char('f');
+        state.input_char('o');
+        state.input_char('o');
+        assert_eq!(state.input, "foo");
+        assert_eq!(state.cursor, 3);
+    }
+
+    #[test]
+    fn workspace_popup_state_input_backspace() {
+        let mut state = WorkspacePopupState::new();
+        state.input_char('a');
+        state.input_char('b');
+        state.input_char('c');
+        assert_eq!(state.input, "abc");
+
+        state.input_backspace();
+        assert_eq!(state.input, "ab");
+        assert_eq!(state.cursor, 2);
+
+        state.input_backspace();
+        assert_eq!(state.input, "a");
+        assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn workspace_popup_state_input_backspace_empty() {
+        let mut state = WorkspacePopupState::new();
+        state.input_backspace(); // should not panic
+        assert!(state.input.is_empty());
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn workspace_popup_state_cursor_movement() {
+        let mut state = WorkspacePopupState::new();
+        state.input_char('a');
+        state.input_char('b');
+        state.input_char('c');
+        assert_eq!(state.cursor, 3);
+
+        state.cursor_left();
+        assert_eq!(state.cursor, 2);
+
+        state.cursor_left();
+        assert_eq!(state.cursor, 1);
+
+        state.cursor_right();
+        assert_eq!(state.cursor, 2);
+
+        state.cursor_right();
+        assert_eq!(state.cursor, 3);
+
+        // At end, should stay
+        state.cursor_right();
+        assert_eq!(state.cursor, 3);
+
+        // At start, should stay
+        state.cursor = 0;
+        state.cursor_left();
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn workspace_popup_state_clear_input() {
+        let mut state = WorkspacePopupState::new();
+        state.input_char('t');
+        state.input_char('e');
+        state.input_char('s');
+        state.input_char('t');
+
+        state.clear_input();
+        assert!(state.input.is_empty());
+        assert_eq!(state.cursor, 0);
+    }
+
+    #[test]
+    fn workspace_popup_state_unicode_input() {
+        let mut state = WorkspacePopupState::new();
+        state.input_char('日');
+        state.input_char('本');
+        assert_eq!(state.input, "日本");
+        assert_eq!(state.cursor, 6); // 3 bytes each
+
+        state.input_backspace();
+        assert_eq!(state.input, "日");
+        assert_eq!(state.cursor, 3);
+    }
+
+    // WorkspacePopup tests
+    #[test]
+    fn workspace_popup_renders_empty() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("New Branch"));
+        assert!(output.contains("Active Sessions"));
+        assert!(output.contains("Worktrees"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_with_sessions() {
+        let sessions = vec![
+            SessionItem::new("session-1", StatusIndicator::Running),
+            SessionItem::new("session-2", StatusIndicator::Terminated),
+        ];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("session-1"));
+        assert!(output.contains("session-2"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_with_worktrees() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees = vec![
+            WorktreeItem::new(
+                "abc12345-1234-5678-9abc-def012345678",
+                "jinba/abc123",
+                PathBuf::from("/path"),
+            ),
+            WorktreeItem::new(
+                "def67890-1234-5678-9abc-def012345678",
+                "feature/test",
+                PathBuf::from("/path2"),
+            ),
+        ];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        // First 8 chars of session_id
+        assert!(output.contains("abc12345"));
+        assert!(output.contains("def67890"));
+        assert!(output.contains("jinba/abc123"));
+        assert!(output.contains("feature/test"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_input_with_cursor() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            "feature/",
+            8,
+            PopupSection::BranchInput,
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("feature/"));
+    }
+
+    #[test]
+    fn workspace_popup_section_focus_changes_border() {
+        let sessions = vec![SessionItem::new("test", StatusIndicator::Running)];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let area = Rect::new(0, 0, 60, 20);
+
+        // BranchInput focused
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        popup.render(area, &mut buf, &mut state);
+
+        // Sessions focused
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        popup.render(area, &mut buf, &mut state);
+
+        // Worktrees focused
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        popup.render(area, &mut buf, &mut state);
+
+        // If we get here without panicking, the render works for all sections
+    }
+
+    /// Helper to convert buffer to string for assertions
+    fn buffer_to_string(buf: &Buffer) -> String {
+        let mut output = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                output.push_str(buf[(x, y)].symbol());
+            }
+            output.push('\n');
+        }
+        output
     }
 }

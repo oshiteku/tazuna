@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::config::WorktreeConfig;
+use crate::config::{PullStrategy, WorktreeConfig};
 use crate::error::WorktreeError;
 
 use super::{WorktreeInfo, WorktreeManager};
@@ -278,6 +278,35 @@ impl WorktreeManager for NativeWorktreeManager {
     fn worktree_path(&self, session_id: &str) -> PathBuf {
         self.base_path.join(&self.repo_name).join(session_id)
     }
+
+    fn git_pull(&self, session_id: &str, strategy: PullStrategy) -> Result<(), WorktreeError> {
+        let worktree_path = self.worktree_path(session_id);
+
+        // Check if worktree exists
+        if !worktree_path.exists() {
+            return Err(WorktreeError::WorktreeNotFound {
+                session_id: session_id.to_string(),
+            });
+        }
+
+        // Build git pull command based on strategy
+        let mut args = vec!["pull"];
+        if matches!(strategy, PullStrategy::Rebase) {
+            args.push("--rebase");
+        }
+
+        let output = Command::new("git")
+            .current_dir(&worktree_path)
+            .args(&args)
+            .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -545,5 +574,36 @@ mod tests {
 
         let result = manager.create_worktree("SessionWithCaps", None);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn git_pull_worktree_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.git_pull("nonexistent", PullStrategy::Merge);
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreeNotFound { session_id }) if session_id == "nonexistent"
+        ));
+    }
+
+    #[test]
+    fn git_pull_no_remote() {
+        // Local repo without remote - git pull will fail
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        manager.create_worktree("test-session", None).unwrap();
+
+        // Without a remote, git pull should fail with GitFailed
+        let result = manager.git_pull("test-session", PullStrategy::Merge);
+        assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
+
+        // Same for rebase
+        let result = manager.git_pull("test-session", PullStrategy::Rebase);
+        assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
     }
 }

@@ -29,6 +29,31 @@ pub enum SessionError {
     /// Process spawn failure
     #[error("failed to spawn process: {0}")]
     SpawnFailed(#[source] std::io::Error),
+
+    /// Invalid session ID format
+    #[error("invalid session ID: {id}")]
+    InvalidSessionId {
+        /// Invalid session ID string
+        id: String,
+    },
+
+    /// Session already exists
+    #[error("session already exists: {id}")]
+    AlreadyExists {
+        /// Duplicate session ID
+        id: String,
+    },
+
+    /// Worktree not found for session
+    #[error("worktree not found for session: {session_id}")]
+    WorktreeNotFound {
+        /// Session ID without worktree
+        session_id: String,
+    },
+
+    /// Worktree manager not configured
+    #[error("worktree manager not configured")]
+    WorktreeNotConfigured,
 }
 
 /// Configuration-related errors
@@ -214,5 +239,38 @@ mod tests {
     fn notification_error_os_failed_display() {
         let err = NotificationError::OsFailed("dbus error".to_string());
         assert!(err.to_string().contains("dbus error"));
+    }
+
+    #[test]
+    fn session_error_invalid_session_id_display() {
+        let err = SessionError::InvalidSessionId {
+            id: "not-a-uuid".to_string(),
+        };
+        assert!(err.to_string().contains("invalid session ID"));
+        assert!(err.to_string().contains("not-a-uuid"));
+    }
+
+    #[test]
+    fn session_error_already_exists_display() {
+        let err = SessionError::AlreadyExists {
+            id: "abc-123".to_string(),
+        };
+        assert!(err.to_string().contains("session already exists"));
+        assert!(err.to_string().contains("abc-123"));
+    }
+
+    #[test]
+    fn session_error_worktree_not_found_display() {
+        let err = SessionError::WorktreeNotFound {
+            session_id: "session-456".to_string(),
+        };
+        assert!(err.to_string().contains("worktree not found"));
+        assert!(err.to_string().contains("session-456"));
+    }
+
+    #[test]
+    fn session_error_worktree_not_configured_display() {
+        let err = SessionError::WorktreeNotConfigured;
+        assert!(err.to_string().contains("worktree manager not configured"));
     }
 }

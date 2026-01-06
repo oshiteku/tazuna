@@ -31,6 +31,17 @@ pub struct SessionConfig {
     pub max_sessions: usize,
 }
 
+/// Git pull strategy
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PullStrategy {
+    /// Standard merge pull
+    #[default]
+    Merge,
+    /// Rebase on pull
+    Rebase,
+}
+
 /// Worktree configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,6 +52,8 @@ pub struct WorktreeConfig {
     pub branch_prefix: String,
     /// Base path for worktrees (supports ~ expansion)
     pub base_path: String,
+    /// Git pull strategy
+    pub pull_strategy: PullStrategy,
 }
 
 /// Notification configuration
@@ -95,6 +108,7 @@ impl Default for WorktreeConfig {
             auto_cleanup: false,
             branch_prefix: "jinba/".to_string(),
             base_path: "~/.jinba/worktrees".to_string(),
+            pull_strategy: PullStrategy::default(),
         }
     }
 }
@@ -284,5 +298,36 @@ mod tests {
         config.worktree.base_path = "/absolute/path/worktrees".to_string();
         let base_path = config.worktree_base_path();
         assert_eq!(base_path, PathBuf::from("/absolute/path/worktrees"));
+    }
+
+    #[test]
+    fn pull_strategy_default_is_merge() {
+        assert_eq!(PullStrategy::default(), PullStrategy::Merge);
+    }
+
+    #[test]
+    fn pull_strategy_parse_merge() {
+        let toml_str = r#"
+            [worktree]
+            pull_strategy = "merge"
+        "#;
+        let config: Config = toml::from_str(toml_str).expect("failed to parse toml");
+        assert_eq!(config.worktree.pull_strategy, PullStrategy::Merge);
+    }
+
+    #[test]
+    fn pull_strategy_parse_rebase() {
+        let toml_str = r#"
+            [worktree]
+            pull_strategy = "rebase"
+        "#;
+        let config: Config = toml::from_str(toml_str).expect("failed to parse toml");
+        assert_eq!(config.worktree.pull_strategy, PullStrategy::Rebase);
+    }
+
+    #[test]
+    fn default_config_has_merge_pull_strategy() {
+        let config = Config::default();
+        assert_eq!(config.worktree.pull_strategy, PullStrategy::Merge);
     }
 }
