@@ -77,7 +77,7 @@ The following options can be specified when creating a session:
 
 | Item | Specification |
 |------|---------------|
-| Creation Location | `.jinba/worktrees/<session-id>/` |
+| Creation Location | `~/.jinba/worktrees/<repo-name>/<session-id>/` (configurable via `base_path`) |
 | Branch Naming | Default: auto-generated (e.g., `jinba/<session-id>`), optionally user-specified |
 | Termination Handling | Selectable between deletion or retention (configured or confirmed at session termination) |
 
@@ -193,8 +193,9 @@ max_sessions = 10  # Maximum concurrent sessions
 
 # git worktree settings
 [worktree]
-auto_cleanup = false        # Auto-delete on session termination
-branch_prefix = "jinba/"    # Prefix for auto-generated branches
+auto_cleanup = false                    # Auto-delete on session termination
+branch_prefix = "jinba/"                # Prefix for auto-generated branches
+base_path = "~/.jinba/worktrees"        # Base path for worktrees (supports ~ expansion)
 
 # Notification settings
 [notification]
