@@ -6,6 +6,7 @@
 pub mod config;
 pub mod error;
 pub mod session;
+pub mod tui;
 pub mod worktree;
 
 pub use config::Config;
