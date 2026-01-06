@@ -54,6 +54,10 @@ pub enum SessionError {
     /// Worktree manager not configured
     #[error("worktree manager not configured")]
     WorktreeNotConfigured,
+
+    /// Worktree operation failed
+    #[error("worktree operation failed: {0}")]
+    Worktree(#[from] WorktreeError),
 }
 
 /// Configuration-related errors
@@ -272,5 +276,14 @@ mod tests {
     fn session_error_worktree_not_configured_display() {
         let err = SessionError::WorktreeNotConfigured;
         assert!(err.to_string().contains("worktree manager not configured"));
+    }
+
+    #[test]
+    fn session_error_worktree_display() {
+        let wt_err = WorktreeError::WorktreeNotFound {
+            session_id: "test-session".to_string(),
+        };
+        let err = SessionError::Worktree(wt_err);
+        assert!(err.to_string().contains("worktree operation failed"));
     }
 }

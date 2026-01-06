@@ -456,14 +456,11 @@ impl TuiApp {
                 self.state = AppState::Normal;
             }
             AppAction::DeleteWorktree { session_id } => {
-                // TODO: Delete worktree via WorktreeManager
-                // Requires injecting WorktreeManager into TuiApp
-                tracing::warn!("DeleteWorktree not yet implemented: {session_id}");
+                self.delete_worktree(&session_id).await?;
+                self.refresh_worktrees().await;
             }
             AppAction::PullWorktree { session_id } => {
-                // TODO: Git pull via WorktreeManager
-                // Requires injecting WorktreeManager into TuiApp
-                tracing::warn!("PullWorktree not yet implemented: {session_id}");
+                self.pull_worktree(&session_id).await?;
             }
             AppAction::InputChar(c) => {
                 self.popup_state.input_char(c);
@@ -568,6 +565,50 @@ impl TuiApp {
                 .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path))
                 .collect();
         }
+    }
+
+    /// Delete worktree by session ID
+    async fn delete_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(SessionCommand::DeleteWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                SessionError::SpawnFailed(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Failed to send delete worktree command",
+                ))
+            })?;
+
+        if let Ok(result) = response_rx.await {
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Git pull on worktree by session ID
+    async fn pull_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(SessionCommand::PullWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                SessionError::SpawnFailed(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Failed to send pull worktree command",
+                ))
+            })?;
+
+        if let Ok(result) = response_rx.await {
+            result?;
+        }
+        Ok(())
     }
 
     async fn terminate_current_session(&mut self) -> Result<(), SessionError> {

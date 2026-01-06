@@ -62,6 +62,7 @@ async fn main() -> Result<()> {
         pty,
         worktree,
         config.worktree.auto_cleanup,
+        config.worktree.pull_strategy,
         event_tx,
     );
     tokio::spawn(manager.run(cmd_rx));

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::config::PullStrategy;
 use crate::error::SessionError;
 use crate::session::osc::OscParser;
 use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
@@ -82,6 +83,20 @@ pub enum SessionCommand {
         /// Response channel
         response_tx: oneshot::Sender<Vec<crate::worktree::WorktreeInfo>>,
     },
+    /// Delete worktree (no active session)
+    DeleteWorktree {
+        /// Worktree session ID to delete
+        session_id: String,
+        /// Response channel
+        response_tx: oneshot::Sender<Result<(), SessionError>>,
+    },
+    /// Git pull on worktree
+    PullWorktree {
+        /// Worktree session ID to pull
+        session_id: String,
+        /// Response channel
+        response_tx: oneshot::Sender<Result<(), SessionError>>,
+    },
 }
 
 /// Events emitted by `SessionManager`
@@ -137,6 +152,7 @@ pub struct SessionManager<P: PtyHandle, W: WorktreeManager> {
     pty: Arc<P>,
     worktree: Option<Arc<W>>,
     auto_cleanup: bool,
+    pull_strategy: PullStrategy,
     event_tx: mpsc::Sender<SessionEvent>,
 }
 
@@ -148,6 +164,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         pty: P,
         worktree: Option<W>,
         auto_cleanup: bool,
+        pull_strategy: PullStrategy,
         event_tx: mpsc::Sender<SessionEvent>,
     ) -> Self {
         Self {
@@ -156,6 +173,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             pty: Arc::new(pty),
             worktree: worktree.map(Arc::new),
             auto_cleanup,
+            pull_strategy,
             event_tx,
         }
     }
@@ -210,6 +228,20 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                     let worktrees = self.handle_list_worktrees();
                     let _ = response_tx.send(worktrees);
                 }
+                SessionCommand::DeleteWorktree {
+                    session_id,
+                    response_tx,
+                } => {
+                    let result = self.handle_delete_worktree(&session_id);
+                    let _ = response_tx.send(result);
+                }
+                SessionCommand::PullWorktree {
+                    session_id,
+                    response_tx,
+                } => {
+                    let result = self.handle_pull_worktree(&session_id);
+                    let _ = response_tx.send(result);
+                }
             }
         }
     }
@@ -220,6 +252,24 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         } else {
             Vec::new()
         }
+    }
+
+    fn handle_delete_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let wt = self
+            .worktree
+            .as_ref()
+            .ok_or(SessionError::WorktreeNotConfigured)?;
+        wt.remove_worktree(session_id)
+            .map_err(SessionError::Worktree)
+    }
+
+    fn handle_pull_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let wt = self
+            .worktree
+            .as_ref()
+            .ok_or(SessionError::WorktreeNotConfigured)?;
+        wt.git_pull(session_id, self.pull_strategy)
+            .map_err(SessionError::Worktree)
     }
 
     async fn handle_create(
@@ -520,7 +570,7 @@ mod tests {
     type TestManager = SessionManager<MockPty, MockWorktreeManager>;
 
     fn create_test_manager(pty: MockPty, event_tx: mpsc::Sender<SessionEvent>) -> TestManager {
-        SessionManager::new(10, pty, None, false, event_tx)
+        SessionManager::new(10, pty, None, false, PullStrategy::default(), event_tx)
     }
 
     fn create_test_manager_with_limit(
@@ -528,7 +578,22 @@ mod tests {
         pty: MockPty,
         event_tx: mpsc::Sender<SessionEvent>,
     ) -> TestManager {
-        SessionManager::new(max, pty, None, false, event_tx)
+        SessionManager::new(max, pty, None, false, PullStrategy::default(), event_tx)
+    }
+
+    fn create_test_manager_with_worktree(
+        pty: MockPty,
+        worktree: MockWorktreeManager,
+        event_tx: mpsc::Sender<SessionEvent>,
+    ) -> TestManager {
+        SessionManager::new(
+            10,
+            pty,
+            Some(worktree),
+            false,
+            PullStrategy::default(),
+            event_tx,
+        )
     }
 
     #[tokio::test]
@@ -989,7 +1054,8 @@ mod tests {
 
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = SessionManager::new(10, pty, Some(wt), false, event_tx);
+        let manager =
+            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1021,7 +1087,7 @@ mod tests {
         let pty = MockPty::new();
         // No worktree manager
         let manager: SessionManager<MockPty, MockWorktreeManager> =
-            SessionManager::new(10, pty, None, false, event_tx);
+            SessionManager::new(10, pty, None, false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1051,7 +1117,8 @@ mod tests {
         let pty = MockPty::new();
         // Mock worktree manager returns path that doesn't exist
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = SessionManager::new(10, pty, Some(wt), false, event_tx);
+        let manager =
+            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1089,7 +1156,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true)
             .with_base_path(temp_dir.path().to_path_buf());
-        let manager = SessionManager::new(10, pty, Some(wt), false, event_tx);
+        let manager =
+            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1141,7 +1209,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true)
             .with_base_path(temp_dir.path().to_path_buf());
-        let manager = SessionManager::new(10, pty, Some(wt), false, event_tx);
+        let manager =
+            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1198,7 +1267,8 @@ mod tests {
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true)
             .with_base_path(temp_dir.path().to_path_buf());
         // Limit to 1 session
-        let manager = SessionManager::new(1, pty, Some(wt), false, event_tx);
+        let manager =
+            SessionManager::new(1, pty, Some(wt), false, PullStrategy::default(), event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1233,5 +1303,155 @@ mod tests {
 
         let result = response_rx.await.expect("response failed");
         assert!(matches!(result, Err(SessionError::LimitReached { max: 1 })));
+    }
+
+    #[tokio::test]
+    async fn delete_worktree_success() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        // Pre-create a worktree entry
+        let session_id = "test-session-id";
+        wt.create_worktree(session_id, Some("test-branch"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::DeleteWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn delete_worktree_not_found() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::DeleteWorktree {
+                session_id: "nonexistent".to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn delete_worktree_no_manager() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::DeleteWorktree {
+                session_id: "any".to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
+    }
+
+    #[tokio::test]
+    async fn pull_worktree_success() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        // Pre-create a worktree entry
+        let session_id = "test-session-id";
+        wt.create_worktree(session_id, Some("test-branch"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::PullWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn pull_worktree_not_found() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::PullWorktree {
+                session_id: "nonexistent".to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn pull_worktree_no_manager() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::PullWorktree {
+                session_id: "any".to_string(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
     }
 }
