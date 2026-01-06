@@ -232,6 +232,7 @@ impl TuiApp {
             KeyCode::Enter => Some(AppAction::SendInput(vec![b'\r'])),
             KeyCode::Backspace => Some(AppAction::SendInput(vec![0x7f])),
             KeyCode::Tab => Some(AppAction::SendInput(vec![b'\t'])),
+            KeyCode::BackTab => Some(AppAction::SendInput(b"\x1b[Z".to_vec())),
             KeyCode::Esc => Some(AppAction::SendInput(vec![0x1b])),
             KeyCode::Up => Some(AppAction::SendInput(b"\x1b[A".to_vec())),
             KeyCode::Down => Some(AppAction::SendInput(b"\x1b[B".to_vec())),
