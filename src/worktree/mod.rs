@@ -54,6 +54,7 @@ pub trait WorktreeManager: Send + Sync {
 pub mod mock {
     use super::*;
     use std::collections::HashMap;
+    use std::path::Path;
     use std::sync::Mutex;
 
     /// Mock worktree manager for testing
@@ -61,18 +62,26 @@ pub mod mock {
     pub struct MockWorktreeManager {
         worktrees: Mutex<HashMap<String, WorktreeInfo>>,
         is_repo: bool,
-        repo_root: PathBuf,
+        repo_name: String,
+        base_path: PathBuf,
         branch_prefix: String,
     }
 
     impl MockWorktreeManager {
         /// Create a new mock manager
         #[must_use]
-        pub fn new(repo_root: PathBuf, is_repo: bool) -> Self {
+        pub fn new(repo_root: impl AsRef<Path>, is_repo: bool) -> Self {
+            let repo_name = repo_root
+                .as_ref()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string();
             Self {
                 worktrees: Mutex::new(HashMap::new()),
                 is_repo,
-                repo_root,
+                repo_name,
+                base_path: PathBuf::from("/tmp/jinba/worktrees"),
                 branch_prefix: "jinba/".to_string(),
             }
         }
@@ -81,6 +90,13 @@ pub mod mock {
         #[must_use]
         pub fn with_branch_prefix(mut self, prefix: &str) -> Self {
             self.branch_prefix = prefix.to_string();
+            self
+        }
+
+        /// Set base path for testing
+        #[must_use]
+        pub fn with_base_path(mut self, base_path: PathBuf) -> Self {
+            self.base_path = base_path;
             self
         }
     }
@@ -92,7 +108,7 @@ pub mod mock {
             branch_name: Option<&str>,
         ) -> Result<PathBuf, WorktreeError> {
             if !self.is_repo {
-                return Err(WorktreeError::NotGitRepo(self.repo_root.clone()));
+                return Err(WorktreeError::NotGitRepo(PathBuf::from("/mock/repo")));
             }
 
             let mut worktrees = self
@@ -153,10 +169,7 @@ pub mod mock {
         }
 
         fn worktree_path(&self, session_id: &str) -> PathBuf {
-            self.repo_root
-                .join(".jinba")
-                .join("worktrees")
-                .join(session_id)
+            self.base_path.join(&self.repo_name).join(session_id)
         }
     }
 }
@@ -183,7 +196,8 @@ mod tests {
     fn mock_create_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let path = manager.create_worktree("session-1", None).unwrap();
-        assert_eq!(path, PathBuf::from("/repo/.jinba/worktrees/session-1"));
+        // base_path=/tmp/jinba/worktrees, repo_name=repo
+        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
     }
 
     #[test]
@@ -192,7 +206,7 @@ mod tests {
         let path = manager
             .create_worktree("session-1", Some("feature/custom"))
             .unwrap();
-        assert_eq!(path, PathBuf::from("/repo/.jinba/worktrees/session-1"));
+        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees.len(), 1);
@@ -268,7 +282,8 @@ mod tests {
     fn mock_worktree_path_format() {
         let manager = MockWorktreeManager::new(PathBuf::from("/my/repo"), true);
         let path = manager.worktree_path("abc-123");
-        assert_eq!(path, PathBuf::from("/my/repo/.jinba/worktrees/abc-123"));
+        // base_path=/tmp/jinba/worktrees, repo_name=repo
+        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/abc-123"));
     }
 
     #[test]

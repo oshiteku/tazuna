@@ -9,10 +9,22 @@ use crate::error::WorktreeError;
 
 use super::{WorktreeInfo, WorktreeManager};
 
+/// Expand tilde in path string
+fn expand_tilde(path: &str) -> PathBuf {
+    if let Some(stripped) = path.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(stripped);
+    }
+    PathBuf::from(path)
+}
+
 /// Native worktree manager using git CLI
 #[derive(Debug)]
 pub struct NativeWorktreeManager {
     repo_root: PathBuf,
+    repo_name: String,
+    base_path: PathBuf,
     config: WorktreeConfig,
 }
 
@@ -31,7 +43,21 @@ impl NativeWorktreeManager {
         if !output.status.success() {
             return Err(WorktreeError::NotGitRepo(repo_root));
         }
-        Ok(Self { repo_root, config })
+
+        let repo_name = repo_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+
+        let base_path = expand_tilde(&config.base_path);
+
+        Ok(Self {
+            repo_root,
+            repo_name,
+            base_path,
+            config,
+        })
     }
 
     /// Discover the repository root from the current directory
@@ -57,6 +83,18 @@ impl NativeWorktreeManager {
     #[must_use]
     pub fn repo_root(&self) -> &PathBuf {
         &self.repo_root
+    }
+
+    /// Get the repository name (derived from `repo_root`)
+    #[must_use]
+    pub fn repo_name(&self) -> &str {
+        &self.repo_name
+    }
+
+    /// Get the base path for worktrees
+    #[must_use]
+    pub fn base_path(&self) -> &PathBuf {
+        &self.base_path
     }
 
     /// Generate branch name from session ID
@@ -182,7 +220,7 @@ impl WorktreeManager for NativeWorktreeManager {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let jinba_worktrees_dir = self.repo_root.join(".jinba").join("worktrees");
+        let jinba_worktrees_dir = self.base_path.join(&self.repo_name);
 
         let mut worktrees = Vec::new();
         let mut current_path: Option<PathBuf> = None;
@@ -238,10 +276,7 @@ impl WorktreeManager for NativeWorktreeManager {
     }
 
     fn worktree_path(&self, session_id: &str) -> PathBuf {
-        self.repo_root
-            .join(".jinba")
-            .join("worktrees")
-            .join(session_id)
+        self.base_path.join(&self.repo_name).join(session_id)
     }
 }
 
@@ -309,7 +344,12 @@ mod tests {
         let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
 
         let path = manager.worktree_path("session-123");
-        assert_eq!(path, temp_dir.path().join(".jinba/worktrees/session-123"));
+        // New format: base_path/repo_name/session_id
+        let expected = manager
+            .base_path()
+            .join(manager.repo_name())
+            .join("session-123");
+        assert_eq!(path, expected);
     }
 
     #[test]
@@ -322,7 +362,12 @@ mod tests {
 
         assert!(path.exists());
         assert!(path.join(".git").exists()); // worktree marker
-        assert_eq!(path, temp_dir.path().join(".jinba/worktrees/test-session"));
+        // New format: base_path/repo_name/session_id
+        let expected = manager
+            .base_path()
+            .join(manager.repo_name())
+            .join("test-session");
+        assert_eq!(path, expected);
     }
 
     #[test]
@@ -437,6 +482,7 @@ mod tests {
         let config = WorktreeConfig {
             auto_cleanup: false,
             branch_prefix: "wt/".to_string(),
+            ..Default::default()
         };
         let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
 

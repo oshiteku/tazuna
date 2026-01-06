@@ -39,6 +39,8 @@ pub struct WorktreeConfig {
     pub auto_cleanup: bool,
     /// Branch prefix for auto-generated branches
     pub branch_prefix: String,
+    /// Base path for worktrees (supports ~ expansion)
+    pub base_path: String,
 }
 
 /// Notification configuration
@@ -92,6 +94,7 @@ impl Default for WorktreeConfig {
         Self {
             auto_cleanup: false,
             branch_prefix: "jinba/".to_string(),
+            base_path: "~/.jinba/worktrees".to_string(),
         }
     }
 }
@@ -156,6 +159,18 @@ impl Config {
         }
         PathBuf::from(dir)
     }
+
+    /// Expand tilde in worktree base path
+    #[must_use]
+    pub fn worktree_base_path(&self) -> PathBuf {
+        let dir = &self.worktree.base_path;
+        if let Some(stripped) = dir.strip_prefix("~/")
+            && let Some(home) = dirs::home_dir()
+        {
+            return home.join(stripped);
+        }
+        PathBuf::from(dir)
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +184,7 @@ mod tests {
         assert_eq!(config.session.max_sessions, 10);
         assert!(!config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "jinba/");
+        assert_eq!(config.worktree.base_path, "~/.jinba/worktrees");
         assert!(config.notification.os_notify);
         assert!(config.notification.sound);
         assert!(config.notification.terminal_bell);
@@ -188,6 +204,7 @@ mod tests {
         // Other values should be defaults
         assert!(!config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "jinba/");
+        assert_eq!(config.worktree.base_path, "~/.jinba/worktrees");
     }
 
     #[test]
@@ -199,6 +216,7 @@ mod tests {
             [worktree]
             auto_cleanup = true
             branch_prefix = "feature/"
+            base_path = "/custom/worktrees"
 
             [notification]
             os_notify = false
@@ -219,6 +237,7 @@ mod tests {
         assert_eq!(config.session.max_sessions, 20);
         assert!(config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "feature/");
+        assert_eq!(config.worktree.base_path, "/custom/worktrees");
         assert!(!config.notification.os_notify);
         assert!(!config.notification.sound);
         assert!(config.notification.terminal_bell);
@@ -249,5 +268,21 @@ mod tests {
         config.log.directory = "/absolute/path/logs".to_string();
         let log_dir = config.log_directory();
         assert_eq!(log_dir, PathBuf::from("/absolute/path/logs"));
+    }
+
+    #[test]
+    fn worktree_base_path_expands_tilde() {
+        let config = Config::default();
+        let base_path = config.worktree_base_path();
+        // Should not start with ~ after expansion
+        assert!(!base_path.to_string_lossy().starts_with('~'));
+    }
+
+    #[test]
+    fn worktree_base_path_absolute_path() {
+        let mut config = Config::default();
+        config.worktree.base_path = "/absolute/path/worktrees".to_string();
+        let base_path = config.worktree_base_path();
+        assert_eq!(base_path, PathBuf::from("/absolute/path/worktrees"));
     }
 }
