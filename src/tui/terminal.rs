@@ -75,6 +75,13 @@ impl Widget for TerminalView<'_> {
             return;
         }
 
+        // Clear area first (ratatui buffer retains previous frame content)
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                buf[(x, y)].set_symbol(" ").set_style(Style::default());
+            }
+        }
+
         let screen = self.parser.screen();
         let screen_rows = screen.size().0 as usize;
         let screen_cols = screen.size().1 as usize;
@@ -96,7 +103,10 @@ impl Widget for TerminalView<'_> {
 
                     if x < area.x + area.width && y < area.y + area.height {
                         let style = cell_to_style(cell);
-                        buf[(x, y)].set_symbol(&cell.contents()).set_style(style);
+                        let contents = cell.contents();
+                        // Use space for empty cells (vt100 returns "" for cleared cells)
+                        let symbol = if contents.is_empty() { " " } else { &contents };
+                        buf[(x, y)].set_symbol(symbol).set_style(style);
                     }
                 }
             }
@@ -208,5 +218,31 @@ mod tests {
         let style = cell_to_style(cell);
 
         assert!(style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn test_render_after_clear() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        parser.process(b"Hello, World!");
+
+        // Clear screen: ESC[2J (clear display) + ESC[H (cursor home)
+        parser.process(b"\x1b[2J\x1b[H");
+
+        let view = TerminalView::new(&parser);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+
+        // Pre-fill buffer with 'X' to simulate previous frame content
+        for y in 0..24u16 {
+            for x in 0..80u16 {
+                buf[(x, y)].set_symbol("X");
+            }
+        }
+
+        view.render(area, &mut buf);
+
+        // After clear + render, should be spaces not 'X'
+        assert_eq!(buf[(0, 0)].symbol(), " ");
+        assert_eq!(buf[(13, 0)].symbol(), " "); // Where '!' was
     }
 }
