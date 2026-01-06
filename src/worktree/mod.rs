@@ -8,6 +8,7 @@ pub use native::NativeWorktreeManager;
 
 use std::path::PathBuf;
 
+use crate::config::PullStrategy;
 use crate::error::WorktreeError;
 
 /// Information about a managed worktree
@@ -48,6 +49,13 @@ pub trait WorktreeManager: Send + Sync {
 
     /// Get the worktree path for a session (without creating)
     fn worktree_path(&self, session_id: &str) -> PathBuf;
+
+    /// Pull latest changes from remote
+    ///
+    /// # Arguments
+    /// * `session_id` - Session/worktree identifier
+    /// * `strategy` - Merge or rebase strategy
+    fn git_pull(&self, session_id: &str, strategy: PullStrategy) -> Result<(), WorktreeError>;
 }
 
 #[cfg(test)]
@@ -170,6 +178,22 @@ pub mod mock {
 
         fn worktree_path(&self, session_id: &str) -> PathBuf {
             self.base_path.join(&self.repo_name).join(session_id)
+        }
+
+        fn git_pull(&self, session_id: &str, _strategy: PullStrategy) -> Result<(), WorktreeError> {
+            let worktrees = self
+                .worktrees
+                .lock()
+                .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
+
+            if !worktrees.contains_key(session_id) {
+                return Err(WorktreeError::WorktreeNotFound {
+                    session_id: session_id.to_string(),
+                });
+            }
+
+            // Mock: always succeed for existing worktrees
+            Ok(())
         }
     }
 }
@@ -294,5 +318,30 @@ mod tests {
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees[0].branch, "feature/test");
+    }
+
+    #[test]
+    fn mock_git_pull_success() {
+        use crate::config::PullStrategy;
+
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        manager.create_worktree("session-1", None).unwrap();
+
+        // Both strategies should succeed for existing worktrees
+        assert!(manager.git_pull("session-1", PullStrategy::Merge).is_ok());
+        assert!(manager.git_pull("session-1", PullStrategy::Rebase).is_ok());
+    }
+
+    #[test]
+    fn mock_git_pull_not_found() {
+        use crate::config::PullStrategy;
+
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let result = manager.git_pull("nonexistent", PullStrategy::Merge);
+
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreeNotFound { session_id }) if session_id == "nonexistent"
+        ));
     }
 }

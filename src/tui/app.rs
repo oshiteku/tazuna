@@ -12,13 +12,15 @@ use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Layout},
-    widgets::ListState,
 };
 use tokio::sync::mpsc;
 
 use crate::error::SessionError;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
-use crate::tui::popup::{ConfirmQuitPopup, SessionItem, SessionListPopup, centered_rect};
+use crate::tui::popup::{
+    ConfirmQuitPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState, WorktreeItem,
+    centered_rect,
+};
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
 use crate::tui::terminal::TerminalView;
@@ -32,8 +34,8 @@ pub enum AppState {
     /// Normal mode - terminal view with tab bar
     #[default]
     Normal,
-    /// Session list popup displayed
-    SessionList,
+    /// Workspace popup displayed (sessions + worktrees)
+    WorkspacePopup,
     /// Confirm quit popup displayed
     ConfirmQuit,
 }
@@ -41,8 +43,8 @@ pub enum AppState {
 /// Actions that can be dispatched by input handling
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppAction {
-    /// Create new session
-    CreateSession,
+    // Note: CreateSession removed (Ctrl-t deprecated)
+    // Session creation now via WorkspacePopup only
     /// Terminate current session
     TerminateCurrentSession,
     /// Switch to session by index
@@ -51,8 +53,8 @@ pub enum AppAction {
     NextSession,
     /// Switch to previous session
     PrevSession,
-    /// Show session list popup
-    ShowSessionList,
+    /// Show workspace popup (sessions + worktrees)
+    ShowWorkspacePopup,
     /// Hide current popup
     HidePopup,
     /// Show quit confirmation
@@ -69,12 +71,34 @@ pub enum AppAction {
     SelectNext,
     /// Select previous item in popup
     SelectPrev,
-    /// Confirm selection in popup
+    /// Confirm selection in popup (switch to session)
     ConfirmSelection,
     /// Toggle quit selection
     ToggleQuitSelection,
     /// Quit application
     Quit,
+
+    // New workspace popup actions
+    /// Create session with branch name (input field → create worktree + session)
+    CreateSessionWithBranch(String),
+    /// Adopt existing worktree (start session in it)
+    AdoptWorktree { session_id: String },
+    /// Delete worktree without active session
+    DeleteWorktree { session_id: String },
+    /// Git pull on worktree
+    PullWorktree { session_id: String },
+    /// Input character for branch field
+    InputChar(char),
+    /// Delete char in input (backspace)
+    InputBackspace,
+    /// Move cursor left
+    InputCursorLeft,
+    /// Move cursor right
+    InputCursorRight,
+    /// Switch popup section (Tab)
+    NextPopupSection,
+    /// Switch popup section reverse (Shift-Tab)
+    PrevPopupSection,
 }
 
 /// Session snapshot for display
@@ -104,8 +128,10 @@ pub struct TuiApp {
     size: (u16, u16),
     /// Maximum sessions
     max_sessions: usize,
-    /// Session list popup state
-    list_state: ListState,
+    /// Workspace popup state (combined sessions + worktrees)
+    popup_state: WorkspacePopupState,
+    /// Cached worktree list (refreshed on popup open)
+    worktrees: Vec<WorktreeItem>,
     /// Confirm quit popup state
     quit_selected_yes: bool,
     /// Notification count (placeholder for hooks integration)
@@ -128,7 +154,8 @@ impl TuiApp {
             cmd_tx,
             size: (24, 80),
             max_sessions,
-            list_state: ListState::default(),
+            popup_state: WorkspacePopupState::new(),
+            worktrees: Vec::new(),
             quit_selected_yes: false,
             notifications: 0,
             scroll_offsets: HashMap::new(),
@@ -197,7 +224,7 @@ impl TuiApp {
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<AppAction> {
         match self.state {
             AppState::Normal => self.handle_key_normal(key),
-            AppState::SessionList => self.handle_key_session_list(key),
+            AppState::WorkspacePopup => self.handle_key_workspace_popup(key),
             AppState::ConfirmQuit => self.handle_key_confirm_quit(key),
         }
     }
@@ -207,11 +234,11 @@ impl TuiApp {
         // Check for Ctrl modifiers first
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return match key.code {
-                KeyCode::Char('t') => Some(AppAction::CreateSession),
+                // Note: Ctrl-t removed (session creation via WorkspacePopup only)
                 KeyCode::Char('w') => Some(AppAction::TerminateCurrentSession),
                 KeyCode::Char('n') => Some(AppAction::NextSession),
                 KeyCode::Char('p') => Some(AppAction::PrevSession),
-                KeyCode::Char('s') => Some(AppAction::ShowSessionList),
+                KeyCode::Char('s') => Some(AppAction::ShowWorkspacePopup),
                 KeyCode::Char('q') => Some(AppAction::ShowConfirmQuit),
                 _ => {
                     // Forward other Ctrl combinations to session
@@ -247,18 +274,81 @@ impl TuiApp {
         }
     }
 
-    #[allow(clippy::unused_self)]
-    fn handle_key_session_list(&mut self, key: KeyEvent) -> Option<AppAction> {
+    /// Handle key event in workspace popup
+    ///
+    /// Behavior depends on current popup section (`BranchInput`, `Sessions`, `Worktrees`)
+    fn handle_key_workspace_popup(&mut self, key: KeyEvent) -> Option<AppAction> {
+        // Global popup keys
         match key.code {
-            KeyCode::Esc => Some(AppAction::HidePopup),
-            KeyCode::Enter => Some(AppAction::ConfirmSelection),
-            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
-            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
-            KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(AppAction::ShowConfirmQuit)
-            }
+            KeyCode::Esc => return Some(AppAction::HidePopup),
+            KeyCode::Tab => return Some(AppAction::NextPopupSection),
+            KeyCode::BackTab => return Some(AppAction::PrevPopupSection),
+            _ => {}
+        }
+
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && let KeyCode::Char('q') = key.code
+        {
+            return Some(AppAction::ShowConfirmQuit);
+        }
+
+        // Section-specific keys
+        match self.popup_state.section {
+            PopupSection::BranchInput => self.handle_key_branch_input(key),
+            PopupSection::Sessions => self.handle_key_session_section(key),
+            PopupSection::Worktrees => self.handle_key_worktree_section(key),
+        }
+    }
+
+    /// Handle key event in branch input section
+    fn handle_key_branch_input(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Char(c) => Some(AppAction::InputChar(c)),
+            KeyCode::Backspace => Some(AppAction::InputBackspace),
+            KeyCode::Left => Some(AppAction::InputCursorLeft),
+            KeyCode::Right => Some(AppAction::InputCursorRight),
+            KeyCode::Enter if !self.popup_state.input.is_empty() => Some(
+                AppAction::CreateSessionWithBranch(self.popup_state.input.clone()),
+            ),
             _ => None,
         }
+    }
+
+    /// Handle key event in sessions section
+    #[allow(clippy::unused_self)]
+    fn handle_key_session_section(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
+            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
+            KeyCode::Enter => Some(AppAction::ConfirmSelection),
+            _ => None,
+        }
+    }
+
+    /// Handle key event in worktrees section
+    fn handle_key_worktree_section(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
+            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
+            KeyCode::Enter => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
+                session_id: w.session_id.clone(),
+            }),
+            KeyCode::Char('d') => self.selected_worktree().map(|w| AppAction::DeleteWorktree {
+                session_id: w.session_id.clone(),
+            }),
+            KeyCode::Char('p') => self.selected_worktree().map(|w| AppAction::PullWorktree {
+                session_id: w.session_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Get selected worktree item (if any)
+    fn selected_worktree(&self) -> Option<&WorktreeItem> {
+        self.popup_state
+            .worktree_list
+            .selected()
+            .and_then(|idx| self.worktrees.get(idx))
     }
 
     #[allow(clippy::unused_self)]
@@ -294,9 +384,6 @@ impl TuiApp {
     /// Dispatch action
     pub async fn dispatch(&mut self, action: AppAction) -> Result<(), SessionError> {
         match action {
-            AppAction::CreateSession => {
-                self.create_session().await?;
-            }
             AppAction::TerminateCurrentSession => {
                 self.terminate_current_session().await?;
             }
@@ -309,12 +396,20 @@ impl TuiApp {
             AppAction::PrevSession => {
                 self.prev_session();
             }
-            AppAction::ShowSessionList => {
-                self.state = AppState::SessionList;
-                self.list_state.select(Some(self.active_idx));
+            AppAction::ShowWorkspacePopup => {
+                self.state = AppState::WorkspacePopup;
+                // Reset popup state and initialize selections
+                self.popup_state = WorkspacePopupState::new();
+                self.popup_state.session_list.select(Some(self.active_idx));
+                // Refresh worktrees list from SessionManager
+                self.refresh_worktrees().await;
+                if !self.worktrees.is_empty() {
+                    self.popup_state.worktree_list.select(Some(0));
+                }
             }
             AppAction::HidePopup => {
                 self.state = AppState::Normal;
+                self.popup_state.clear_input();
             }
             AppAction::ShowConfirmQuit => {
                 self.state = AppState::ConfirmQuit;
@@ -339,25 +434,71 @@ impl TuiApp {
                 self.select_prev();
             }
             AppAction::ConfirmSelection => {
-                if let Some(idx) = self.list_state.selected() {
+                // Session selection in workspace popup
+                if let Some(idx) = self.popup_state.session_list.selected() {
                     self.switch_session(idx);
                     self.state = AppState::Normal;
+                    self.popup_state.clear_input();
                 }
             }
             AppAction::ToggleQuitSelection => {
                 self.quit_selected_yes = !self.quit_selected_yes;
             }
+
+            // New workspace popup actions
+            AppAction::CreateSessionWithBranch(branch) => {
+                self.create_session_with_branch(Some(branch)).await?;
+                self.popup_state.clear_input();
+                self.state = AppState::Normal;
+            }
+            AppAction::AdoptWorktree { session_id } => {
+                self.adopt_worktree(&session_id).await?;
+                self.state = AppState::Normal;
+            }
+            AppAction::DeleteWorktree { session_id } => {
+                self.delete_worktree(&session_id).await?;
+                self.refresh_worktrees().await;
+            }
+            AppAction::PullWorktree { session_id } => {
+                self.pull_worktree(&session_id).await?;
+            }
+            AppAction::InputChar(c) => {
+                self.popup_state.input_char(c);
+            }
+            AppAction::InputBackspace => {
+                self.popup_state.input_backspace();
+            }
+            AppAction::InputCursorLeft => {
+                self.popup_state.cursor_left();
+            }
+            AppAction::InputCursorRight => {
+                self.popup_state.cursor_right();
+            }
+            AppAction::NextPopupSection => {
+                self.popup_state.next_section();
+            }
+            AppAction::PrevPopupSection => {
+                self.popup_state.prev_section();
+            }
         }
         Ok(())
     }
 
-    async fn create_session(&mut self) -> Result<(), SessionError> {
+    /// Create session with optional branch name
+    ///
+    /// If branch is Some, creates worktree with that branch and starts session.
+    /// If branch is None, auto-generates branch from session ID.
+    async fn create_session_with_branch(
+        &mut self,
+        branch: Option<String>,
+    ) -> Result<(), SessionError> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(SessionCommand::Create {
                 cmd: "claude".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: branch,
                 rows: self.size.0,
                 cols: self.size.1,
                 response_tx,
@@ -370,7 +511,100 @@ impl TuiApp {
                 ))
             })?;
 
-        // Wait for response (non-blocking in real usage)
+        // Wait for response
+        if let Ok(result) = response_rx.await {
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Adopt existing worktree (start session in it)
+    async fn adopt_worktree(&mut self, session_id: &str) -> Result<(), SessionError> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(SessionCommand::CreateFromWorktree {
+                worktree_session_id: session_id.to_string(),
+                cmd: "claude".to_string(),
+                args: vec![],
+                rows: self.size.0,
+                cols: self.size.1,
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                SessionError::SpawnFailed(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Failed to send adopt command",
+                ))
+            })?;
+
+        if let Ok(result) = response_rx.await {
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Refresh worktrees list from `SessionManager`
+    async fn refresh_worktrees(&mut self) {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        if self
+            .cmd_tx
+            .send(SessionCommand::ListWorktrees { response_tx })
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        // Wait for response with timeout to avoid blocking
+        let timeout = tokio::time::timeout(std::time::Duration::from_millis(100), response_rx);
+        if let Ok(Ok(worktree_infos)) = timeout.await {
+            // Convert WorktreeInfo to WorktreeItem
+            self.worktrees = worktree_infos
+                .into_iter()
+                .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path))
+                .collect();
+        }
+    }
+
+    /// Delete worktree by session ID
+    async fn delete_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(SessionCommand::DeleteWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                SessionError::SpawnFailed(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Failed to send delete worktree command",
+                ))
+            })?;
+
+        if let Ok(result) = response_rx.await {
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Git pull on worktree by session ID
+    async fn pull_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(SessionCommand::PullWorktree {
+                session_id: session_id.to_string(),
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                SessionError::SpawnFailed(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Failed to send pull worktree command",
+                ))
+            })?;
+
         if let Ok(result) = response_rx.await {
             result?;
         }
@@ -446,25 +680,55 @@ impl TuiApp {
     }
 
     fn select_next(&mut self) {
-        if self.sessions.is_empty() {
-            return;
+        match self.popup_state.section {
+            PopupSection::Sessions => {
+                if self.sessions.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.session_list.selected().unwrap_or(0);
+                let next = (current + 1) % self.sessions.len();
+                self.popup_state.session_list.select(Some(next));
+            }
+            PopupSection::Worktrees => {
+                if self.worktrees.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.worktree_list.selected().unwrap_or(0);
+                let next = (current + 1) % self.worktrees.len();
+                self.popup_state.worktree_list.select(Some(next));
+            }
+            PopupSection::BranchInput => {}
         }
-        let current = self.list_state.selected().unwrap_or(0);
-        let next = (current + 1) % self.sessions.len();
-        self.list_state.select(Some(next));
     }
 
     fn select_prev(&mut self) {
-        if self.sessions.is_empty() {
-            return;
+        match self.popup_state.section {
+            PopupSection::Sessions => {
+                if self.sessions.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.session_list.selected().unwrap_or(0);
+                let prev = if current == 0 {
+                    self.sessions.len() - 1
+                } else {
+                    current - 1
+                };
+                self.popup_state.session_list.select(Some(prev));
+            }
+            PopupSection::Worktrees => {
+                if self.worktrees.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.worktree_list.selected().unwrap_or(0);
+                let prev = if current == 0 {
+                    self.worktrees.len() - 1
+                } else {
+                    current - 1
+                };
+                self.popup_state.worktree_list.select(Some(prev));
+            }
+            PopupSection::BranchInput => {}
         }
-        let current = self.list_state.selected().unwrap_or(0);
-        let prev = if current == 0 {
-            self.sessions.len() - 1
-        } else {
-            current - 1
-        };
-        self.list_state.select(Some(prev));
     }
 
     /// Handle session event from manager
@@ -551,15 +815,21 @@ impl TuiApp {
 
         // Render popup overlay if needed
         match self.state {
-            AppState::SessionList => {
-                let popup_area = centered_rect(60, 50, area);
-                let items: Vec<SessionItem> = self
+            AppState::WorkspacePopup => {
+                let popup_area = centered_rect(60, 70, area);
+                let session_items: Vec<SessionItem> = self
                     .sessions
                     .iter()
                     .map(|s| SessionItem::new(&s.name, StatusIndicator::from(&s.status)))
                     .collect();
-                let popup = SessionListPopup::new(&items);
-                frame.render_stateful_widget(popup, popup_area, &mut self.list_state);
+                // Clone worktrees and input to avoid borrow conflicts
+                let worktrees = self.worktrees.clone();
+                let input = self.popup_state.input.clone();
+                let cursor = self.popup_state.cursor;
+                let section = self.popup_state.section;
+                let popup =
+                    WorkspacePopup::new(&session_items, &worktrees, &input, cursor, section);
+                frame.render_stateful_widget(popup, popup_area, &mut self.popup_state);
             }
             AppState::ConfirmQuit => {
                 let popup_area = centered_rect(40, 20, area);
@@ -631,12 +901,12 @@ mod tests {
     }
 
     #[test]
-    fn test_ctrl_s_shows_session_list() {
+    fn test_ctrl_s_shows_workspace_popup() {
         let (mut app, _rx) = create_test_app();
         let key = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
         let action = app.handle_key(key);
 
-        assert_eq!(action, Some(AppAction::ShowSessionList));
+        assert_eq!(action, Some(AppAction::ShowWorkspacePopup));
     }
 
     #[test]
@@ -651,7 +921,7 @@ mod tests {
     #[test]
     fn test_esc_hides_popup() {
         let (mut app, _rx) = create_test_app();
-        app.state = AppState::SessionList;
+        app.state = AppState::WorkspacePopup;
 
         let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         let action = app.handle_key(key);
@@ -660,12 +930,15 @@ mod tests {
     }
 
     #[test]
-    fn test_ctrl_t_creates_session() {
+    fn test_ctrl_t_forwards_to_session() {
+        // Ctrl-t no longer creates session (deprecated)
+        // Instead, it forwards as Ctrl code to session
         let (mut app, _rx) = create_test_app();
         let key = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
         let action = app.handle_key(key);
 
-        assert_eq!(action, Some(AppAction::CreateSession));
+        // Ctrl+t = ASCII 20 (t=116, 116 - 'a' + 1 = 20)
+        assert_eq!(action, Some(AppAction::SendInput(vec![20])));
     }
 
     #[test]
@@ -853,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn test_session_list_navigation() {
+    fn test_workspace_popup_session_navigation() {
         let (mut app, _rx) = create_test_app();
 
         for _ in 0..3 {
@@ -862,37 +1135,38 @@ mod tests {
             });
         }
 
-        app.state = AppState::SessionList;
-        app.list_state.select(Some(0));
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
 
         // Select next
         app.select_next();
-        assert_eq!(app.list_state.selected(), Some(1));
+        assert_eq!(app.popup_state.session_list.selected(), Some(1));
 
         // Select prev
         app.select_prev();
-        assert_eq!(app.list_state.selected(), Some(0));
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
 
         // Wrap around
         app.select_prev();
-        assert_eq!(app.list_state.selected(), Some(2));
+        assert_eq!(app.popup_state.session_list.selected(), Some(2));
     }
 
     #[tokio::test]
     async fn test_dispatch_hide_popup() {
         let (mut app, _rx) = create_test_app();
-        app.state = AppState::SessionList;
+        app.state = AppState::WorkspacePopup;
 
         app.dispatch(AppAction::HidePopup).await.unwrap();
         assert_eq!(app.state, AppState::Normal);
     }
 
     #[tokio::test]
-    async fn test_dispatch_show_session_list() {
+    async fn test_dispatch_show_workspace_popup() {
         let (mut app, _rx) = create_test_app();
 
-        app.dispatch(AppAction::ShowSessionList).await.unwrap();
-        assert_eq!(app.state, AppState::SessionList);
+        app.dispatch(AppAction::ShowWorkspacePopup).await.unwrap();
+        assert_eq!(app.state, AppState::WorkspacePopup);
     }
 
     #[tokio::test]
@@ -901,5 +1175,91 @@ mod tests {
 
         app.dispatch(AppAction::ConfirmQuit).await.unwrap();
         assert!(app.should_quit());
+    }
+
+    // New workspace popup action tests
+    #[tokio::test]
+    async fn test_dispatch_input_char() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::InputChar('f')).await.unwrap();
+        app.dispatch(AppAction::InputChar('o')).await.unwrap();
+        app.dispatch(AppAction::InputChar('o')).await.unwrap();
+
+        assert_eq!(app.popup_state.input, "foo");
+        assert_eq!(app.popup_state.cursor, 3);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_input_backspace() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::InputChar('a')).await.unwrap();
+        app.dispatch(AppAction::InputChar('b')).await.unwrap();
+        app.dispatch(AppAction::InputBackspace).await.unwrap();
+
+        assert_eq!(app.popup_state.input, "a");
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_next_prev_popup_section() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+
+        app.dispatch(AppAction::NextPopupSection).await.unwrap();
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+
+        app.dispatch(AppAction::NextPopupSection).await.unwrap();
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+
+        app.dispatch(AppAction::PrevPopupSection).await.unwrap();
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+    }
+
+    #[test]
+    fn test_workspace_popup_tab_switches_section() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, Some(AppAction::NextPopupSection));
+    }
+
+    #[test]
+    fn test_workspace_popup_branch_input_enter() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+        app.popup_state.input = "feature/test".to_string();
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(
+            action,
+            Some(AppAction::CreateSessionWithBranch(
+                "feature/test".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_workspace_popup_branch_input_enter_empty() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+        // input is empty by default
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        // Empty input should not create session
+        assert_eq!(action, None);
     }
 }
