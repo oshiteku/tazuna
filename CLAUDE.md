@@ -11,7 +11,7 @@ see @requirements.md
 MUST: Follow the workflow below to proceed with the task.
 
 ### Workflow
-1. Read issue: `gh issue view <num> --comments`
+1. Read issue: `gh issue view <num> --json title,body,comments,labels,state`
 2. Plan approach and discuss with user before coding
 3. Document plan in issue via `gh issue comment`
 4. Create feature branch
@@ -30,3 +30,15 @@ Comment on issue via `gh issue comment` after each logical step:
 - Stage files explicitly (no `git add .`)
 - Write clear commit messages
 - One logical change per commit (separate concerns)
+
+## CI/CD
+
+### Local Check (CI準拠)
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build
+cargo test
+cargo tarpaulin --skip-clean --fail-under 80
+```
