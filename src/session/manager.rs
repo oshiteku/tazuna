@@ -25,6 +25,8 @@ pub enum SessionCommand {
         args: Vec<String>,
         /// Working directory
         cwd: Option<PathBuf>,
+        /// Custom branch name for worktree (None = auto-generate)
+        branch_name: Option<String>,
         /// Terminal rows
         rows: u16,
         /// Terminal columns
@@ -74,6 +76,11 @@ pub enum SessionCommand {
         cols: u16,
         /// Response channel
         response_tx: oneshot::Sender<Result<SessionId, SessionError>>,
+    },
+    /// List available worktrees (not yet adopted as sessions)
+    ListWorktrees {
+        /// Response channel
+        response_tx: oneshot::Sender<Vec<crate::worktree::WorktreeInfo>>,
     },
 }
 
@@ -161,11 +168,14 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                     cmd,
                     args,
                     cwd,
+                    branch_name,
                     rows,
                     cols,
                     response_tx,
                 } => {
-                    let result = self.handle_create(cmd, args, cwd, rows, cols).await;
+                    let result = self
+                        .handle_create(cmd, args, cwd, branch_name, rows, cols)
+                        .await;
                     let _ = response_tx.send(result);
                 }
                 SessionCommand::Terminate { id, response_tx } => {
@@ -196,7 +206,19 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                         .await;
                     let _ = response_tx.send(result);
                 }
+                SessionCommand::ListWorktrees { response_tx } => {
+                    let worktrees = self.handle_list_worktrees();
+                    let _ = response_tx.send(worktrees);
+                }
             }
+        }
+    }
+
+    fn handle_list_worktrees(&self) -> Vec<crate::worktree::WorktreeInfo> {
+        if let Some(ref wt) = self.worktree {
+            wt.list_worktrees().unwrap_or_default()
+        } else {
+            Vec::new()
         }
     }
 
@@ -205,6 +227,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         cmd: String,
         args: Vec<String>,
         cwd: Option<PathBuf>,
+        branch_name: Option<String>,
         rows: u16,
         cols: u16,
     ) -> Result<SessionId, SessionError> {
@@ -225,7 +248,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             Some(explicit_cwd)
         } else if let Some(ref wt) = self.worktree {
             // Create worktree and use its path
-            match wt.create_worktree(&id.to_string(), None) {
+            match wt.create_worktree(&id.to_string(), branch_name.as_deref()) {
                 Ok(path) => Some(path),
                 Err(e) => {
                     tracing::warn!("Failed to create worktree: {e}, using current_dir");
@@ -526,6 +549,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -567,6 +591,7 @@ mod tests {
                 cmd: "test1".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -582,6 +607,7 @@ mod tests {
                 cmd: "test2".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -610,6 +636,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -682,6 +709,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -727,6 +755,7 @@ mod tests {
                     cmd: name.to_string(),
                     args: vec![],
                     cwd: None,
+                    branch_name: None,
                     rows: 24,
                     cols: 80,
                     response_tx,
@@ -767,6 +796,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -812,6 +842,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,
@@ -860,6 +891,7 @@ mod tests {
                 cmd: "test".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: None,
                 rows: 24,
                 cols: 80,
                 response_tx,

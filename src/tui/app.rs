@@ -401,10 +401,11 @@ impl TuiApp {
                 // Reset popup state and initialize selections
                 self.popup_state = WorkspacePopupState::new();
                 self.popup_state.session_list.select(Some(self.active_idx));
+                // Refresh worktrees list from SessionManager
+                self.refresh_worktrees().await;
                 if !self.worktrees.is_empty() {
                     self.popup_state.worktree_list.select(Some(0));
                 }
-                // TODO: Refresh worktrees list from WorktreeManager
             }
             AppAction::HidePopup => {
                 self.state = AppState::Normal;
@@ -494,15 +495,13 @@ impl TuiApp {
         &mut self,
         branch: Option<String>,
     ) -> Result<(), SessionError> {
-        // SessionCommand::Create handles worktree creation via SessionManager
-        // Branch name is not yet passed through - this uses default branching
-        // TODO: Add branch parameter to SessionCommand::Create in future iteration
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(SessionCommand::Create {
                 cmd: "claude".to_string(),
                 args: vec![],
                 cwd: None,
+                branch_name: branch,
                 rows: self.size.0,
                 cols: self.size.1,
                 response_tx,
@@ -519,7 +518,6 @@ impl TuiApp {
         if let Ok(result) = response_rx.await {
             result?;
         }
-        drop(branch); // TODO: Use branch parameter
         Ok(())
     }
 
@@ -547,6 +545,29 @@ impl TuiApp {
             result?;
         }
         Ok(())
+    }
+
+    /// Refresh worktrees list from `SessionManager`
+    async fn refresh_worktrees(&mut self) {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        if self
+            .cmd_tx
+            .send(SessionCommand::ListWorktrees { response_tx })
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        // Wait for response with timeout to avoid blocking
+        let timeout = tokio::time::timeout(std::time::Duration::from_millis(100), response_rx);
+        if let Ok(Ok(worktree_infos)) = timeout.await {
+            // Convert WorktreeInfo to WorktreeItem
+            self.worktrees = worktree_infos
+                .into_iter()
+                .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path))
+                .collect();
+        }
     }
 
     async fn terminate_current_session(&mut self) -> Result<(), SessionError> {

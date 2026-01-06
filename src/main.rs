@@ -53,8 +53,8 @@ async fn main() -> Result<()> {
     let pty = NativePty::new();
 
     // Create worktree manager (None if not in git repo)
-    let cwd = std::env::current_dir()?;
-    let worktree = NativeWorktreeManager::new(cwd, config.worktree.clone()).ok();
+    // Uses discover() to find main repo root even when started from worktree
+    let worktree = NativeWorktreeManager::discover(config.worktree.clone()).ok();
 
     // Spawn SessionManager in background
     let manager = SessionManager::new(

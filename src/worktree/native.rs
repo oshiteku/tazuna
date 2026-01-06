@@ -60,14 +60,20 @@ impl NativeWorktreeManager {
         })
     }
 
-    /// Discover the repository root from the current directory
+    /// Discover the main repository root from the current directory
+    ///
+    /// Works correctly even when called from inside a worktree,
+    /// by using `git-common-dir` to find the shared `.git` directory.
     ///
     /// # Errors
     /// - `NotGitRepo` if not inside a git repository
-    /// - `Io` if git command or `current_dir()` fails
+    /// - `InvalidPath` if cannot determine main repo root
+    /// - `Io` if git command fails
     pub fn discover(config: WorktreeConfig) -> Result<Self, WorktreeError> {
+        // Use git-common-dir to find shared .git directory
+        // This always points to main repo's .git, even from worktree
         let output = Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .output()?;
 
         if !output.status.success() {
@@ -75,8 +81,15 @@ impl NativeWorktreeManager {
             return Err(WorktreeError::NotGitRepo(cwd));
         }
 
-        let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Self::new(PathBuf::from(root), config)
+        // git-common-dir → /path/to/main-repo/.git
+        // parent()       → /path/to/main-repo
+        let git_common_dir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        let main_repo_root = git_common_dir
+            .parent()
+            .ok_or_else(|| WorktreeError::InvalidPath(git_common_dir.clone()))?
+            .to_path_buf();
+
+        Self::new(main_repo_root, config)
     }
 
     /// Get the repository root path
@@ -605,5 +618,76 @@ mod tests {
         // Same for rebase
         let result = manager.git_pull("test-session", PullStrategy::Rebase);
         assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
+    }
+
+    #[test]
+    fn discover_from_worktree_finds_main_repo() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+
+        // Create manager from main repo
+        let main_manager =
+            NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config.clone()).unwrap();
+
+        // Create a worktree
+        let worktree_path = main_manager.create_worktree("test-wt", None).unwrap();
+
+        // Save original cwd to restore later
+        let original_cwd = std::env::current_dir().unwrap();
+
+        // Now discover from inside worktree
+        std::env::set_current_dir(&worktree_path).unwrap();
+        let discovered = NativeWorktreeManager::discover(config).unwrap();
+
+        // Restore cwd before assertions (for cleanup)
+        std::env::set_current_dir(&original_cwd).unwrap();
+
+        // CRITICAL: discovered.repo_root should be MAIN repo, not worktree
+        assert_eq!(discovered.repo_root(), temp_dir.path());
+        let expected_name = temp_dir.path().file_name().unwrap().to_str().unwrap();
+        assert_eq!(discovered.repo_name(), expected_name);
+    }
+
+    #[test]
+    fn discover_from_main_repo_works() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+
+        let original_cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(temp_dir.path()).unwrap();
+
+        let manager = NativeWorktreeManager::discover(config).unwrap();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+
+        assert_eq!(manager.repo_root(), temp_dir.path());
+    }
+
+    #[test]
+    fn list_worktrees_from_worktree_sees_all() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let main_manager =
+            NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config.clone()).unwrap();
+
+        // Create worktrees from main
+        main_manager.create_worktree("session-1", None).unwrap();
+        let wt2_path = main_manager.create_worktree("session-2", None).unwrap();
+
+        let original_cwd = std::env::current_dir().unwrap();
+
+        // Discover from inside session-2
+        std::env::set_current_dir(&wt2_path).unwrap();
+        let discovered = NativeWorktreeManager::discover(config).unwrap();
+
+        std::env::set_current_dir(&original_cwd).unwrap();
+
+        // Must see both sessions
+        let worktrees = discovered.list_worktrees().unwrap();
+        assert_eq!(worktrees.len(), 2);
+
+        let ids: Vec<_> = worktrees.iter().map(|w| w.session_id.as_str()).collect();
+        assert!(ids.contains(&"session-1"));
+        assert!(ids.contains(&"session-2"));
     }
 }
