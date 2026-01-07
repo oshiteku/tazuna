@@ -31,12 +31,12 @@ pub trait WorktreeManager: Send + Sync {
     /// * `branch_name` - Optional branch name override (uses config prefix + `session_id` if None)
     ///
     /// # Returns
-    /// Path to the created worktree
+    /// Tuple of (worktree path, branch name)
     fn create_worktree(
         &self,
         session_id: &str,
         branch_name: Option<&str>,
-    ) -> Result<PathBuf, WorktreeError>;
+    ) -> Result<(PathBuf, String), WorktreeError>;
 
     /// Remove a worktree for the given session
     fn remove_worktree(&self, session_id: &str) -> Result<(), WorktreeError>;
@@ -127,7 +127,7 @@ pub mod mock {
             &self,
             session_id: &str,
             branch_name: Option<&str>,
-        ) -> Result<PathBuf, WorktreeError> {
+        ) -> Result<(PathBuf, String), WorktreeError> {
             if !self.is_repo {
                 return Err(WorktreeError::NotGitRepo(PathBuf::from("/mock/repo")));
             }
@@ -154,11 +154,11 @@ pub mod mock {
                 WorktreeInfo {
                     session_id: session_id.to_string(),
                     path: path.clone(),
-                    branch,
+                    branch: branch.clone(),
                 },
             );
 
-            Ok(path)
+            Ok((path, branch))
         }
 
         fn remove_worktree(&self, session_id: &str) -> Result<(), WorktreeError> {
@@ -273,18 +273,20 @@ mod tests {
     #[test]
     fn mock_create_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let path = manager.create_worktree("session-1", None).unwrap();
+        let (path, branch) = manager.create_worktree("session-1", None).unwrap();
         // base_path=/tmp/jinba/worktrees, repo_name=repo
         assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
+        assert_eq!(branch, "jinba/session-1");
     }
 
     #[test]
     fn mock_create_worktree_with_custom_branch() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let path = manager
+        let (path, branch) = manager
             .create_worktree("session-1", Some("feature/custom"))
             .unwrap();
         assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
+        assert_eq!(branch, "feature/custom");
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees.len(), 1);
@@ -301,7 +303,7 @@ mod tests {
     #[test]
     fn mock_create_worktree_duplicate() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        manager.create_worktree("session-1", None).unwrap();
+        let _ = manager.create_worktree("session-1", None).unwrap();
 
         let result = manager.create_worktree("session-1", None);
         assert!(matches!(
@@ -313,7 +315,7 @@ mod tests {
     #[test]
     fn mock_remove_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        manager.create_worktree("session-1", None).unwrap();
+        let _ = manager.create_worktree("session-1", None).unwrap();
 
         assert!(manager.remove_worktree("session-1").is_ok());
         assert!(manager.list_worktrees().unwrap().is_empty());
@@ -339,9 +341,9 @@ mod tests {
     #[test]
     fn mock_list_worktrees_multiple() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        manager.create_worktree("session-1", None).unwrap();
-        manager.create_worktree("session-2", None).unwrap();
-        manager.create_worktree("session-3", None).unwrap();
+        let _ = manager.create_worktree("session-1", None).unwrap();
+        let _ = manager.create_worktree("session-2", None).unwrap();
+        let _ = manager.create_worktree("session-3", None).unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees.len(), 3);
@@ -368,7 +370,8 @@ mod tests {
     fn mock_with_branch_prefix() {
         let manager =
             MockWorktreeManager::new(PathBuf::from("/repo"), true).with_branch_prefix("feature/");
-        manager.create_worktree("test", None).unwrap();
+        let (_, branch) = manager.create_worktree("test", None).unwrap();
+        assert_eq!(branch, "feature/test");
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees[0].branch, "feature/test");
@@ -379,7 +382,7 @@ mod tests {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        manager.create_worktree("session-1", None).unwrap();
+        let _ = manager.create_worktree("session-1", None).unwrap();
 
         // Both strategies should succeed for existing worktrees
         assert!(manager.git_pull("session-1", PullStrategy::Merge).is_ok());
@@ -402,7 +405,7 @@ mod tests {
     #[test]
     fn mock_remove_worktree_path_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let path = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree("session-1", None).unwrap();
 
         assert!(manager.remove_worktree_path(&path).is_ok());
         assert!(manager.list_worktrees().unwrap().is_empty());
@@ -424,7 +427,7 @@ mod tests {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let path = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree("session-1", None).unwrap();
 
         assert!(manager.git_pull_path(&path, PullStrategy::Merge).is_ok());
         assert!(manager.git_pull_path(&path, PullStrategy::Rebase).is_ok());

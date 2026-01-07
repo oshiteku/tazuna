@@ -106,6 +106,8 @@ pub enum SessionEvent {
     Created {
         /// New session ID
         id: SessionId,
+        /// Branch name (if worktree was created)
+        branch: Option<String>,
     },
     /// Output received from session
     Output {
@@ -286,21 +288,21 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         let mut session = Session::new(&cmd);
         let id = session.id;
 
-        // Determine working directory and track worktree path
-        let (cwd, worktree_path) = if let Some(explicit_cwd) = cwd {
+        // Determine working directory, worktree path, and branch name
+        let (cwd, worktree_path, branch) = if let Some(explicit_cwd) = cwd {
             // Explicit cwd override (no worktree tracking)
-            (Some(explicit_cwd), None)
+            (Some(explicit_cwd), None, None)
         } else if let Some(ref wt) = self.worktree {
             // Create worktree and use its path
             match wt.create_worktree(&id.to_string(), branch_name.as_deref()) {
-                Ok(path) => (Some(path.clone()), Some(path)),
+                Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
                 Err(e) => {
                     tracing::warn!("Failed to create worktree: {e}, using current_dir");
-                    (std::env::current_dir().ok(), None)
+                    (std::env::current_dir().ok(), None, None)
                 }
             }
         } else {
-            (std::env::current_dir().ok(), None)
+            (std::env::current_dir().ok(), None, None)
         };
 
         // Track worktree path for cleanup
@@ -342,7 +344,10 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         Self::reader_task(id, reader, event_tx, shutdown_rx, child);
 
         // Emit created event
-        let _ = self.event_tx.send(SessionEvent::Created { id }).await;
+        let _ = self
+            .event_tx
+            .send(SessionEvent::Created { id, branch })
+            .await;
 
         Ok(id)
     }
@@ -368,6 +373,15 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 session_id: worktree_path.display().to_string(),
             });
         }
+
+        // Get branch name from worktree info
+        let branch = self.worktree.as_ref().and_then(|wt| {
+            wt.list_worktrees().ok().and_then(|list| {
+                list.into_iter()
+                    .find(|info| info.path == worktree_path)
+                    .map(|info| info.branch)
+            })
+        });
 
         // Create session with new ID
         let mut session = Session::new(&cmd);
@@ -412,7 +426,10 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         Self::reader_task(id, reader, event_tx, shutdown_rx, child);
 
         // Emit created event
-        let _ = self.event_tx.send(SessionEvent::Created { id }).await;
+        let _ = self
+            .event_tx
+            .send(SessionEvent::Created { id, branch })
+            .await;
 
         Ok(id)
     }
@@ -1095,7 +1112,7 @@ mod tests {
         // Check for created event
         let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
             while let Some(event) = event_rx.recv().await {
-                if let SessionEvent::Created { id } = event {
+                if let SessionEvent::Created { id, .. } = event {
                     return Some(id);
                 }
             }
@@ -1170,7 +1187,7 @@ mod tests {
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
         let session_id = "test-session-id";
-        let worktree_path = wt
+        let (worktree_path, _branch) = wt
             .create_worktree(session_id, Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
@@ -1246,7 +1263,7 @@ mod tests {
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
         let session_id = "test-session-id";
-        let worktree_path = wt
+        let (worktree_path, _branch) = wt
             .create_worktree(session_id, Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
