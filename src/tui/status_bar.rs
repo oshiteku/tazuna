@@ -19,6 +19,8 @@ pub struct StatusBar<'a> {
     pub max_sessions: usize,
     /// Active session name (if any)
     pub active_session: Option<&'a str>,
+    /// Active session branch (if any)
+    pub active_branch: Option<&'a str>,
     /// Pending notification count
     pub notifications: usize,
 }
@@ -31,6 +33,7 @@ impl<'a> StatusBar<'a> {
             session_count,
             max_sessions,
             active_session: None,
+            active_branch: None,
             notifications: 0,
         }
     }
@@ -39,6 +42,13 @@ impl<'a> StatusBar<'a> {
     #[must_use]
     pub fn active_session(mut self, name: &'a str) -> Self {
         self.active_session = Some(name);
+        self
+    }
+
+    /// Set active branch name
+    #[must_use]
+    pub fn active_branch(mut self, branch: &'a str) -> Self {
+        self.active_branch = Some(branch);
         self
     }
 
@@ -70,6 +80,12 @@ impl Widget for StatusBar<'_> {
                 Style::default().fg(Color::Gray),
             ));
             spans.push(Span::styled(name, Style::default().fg(Color::Green)));
+            if let Some(branch) = self.active_branch {
+                spans.push(Span::styled(
+                    format!(" ({branch})"),
+                    Style::default().fg(Color::Gray),
+                ));
+            }
         }
 
         if self.notifications > 0 {
@@ -125,6 +141,22 @@ mod tests {
 
         assert!(output.contains("Active:"));
         assert!(output.contains("feature-auth"));
+    }
+
+    #[test]
+    fn test_status_bar_renders_active_branch() {
+        let status = StatusBar::new(2, 10)
+            .active_session("my-session")
+            .active_branch("main");
+        let area = Rect::new(0, 0, 80, 1);
+        let mut buf = Buffer::empty(area);
+
+        status.render(area, &mut buf);
+        let output = buffer_to_string(&buf);
+
+        assert!(output.contains("Active:"));
+        assert!(output.contains("my-session"));
+        assert!(output.contains("(main)"));
     }
 
     #[test]

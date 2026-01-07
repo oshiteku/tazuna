@@ -182,6 +182,14 @@ impl TuiApp {
         self.should_quit
     }
 
+    /// Find branch name for a session by looking up worktrees
+    fn find_branch_for_session(&self, session_id: &str) -> Option<&str> {
+        self.worktrees
+            .iter()
+            .find(|wt| wt.session_id == session_id)
+            .map(|wt| wt.branch.as_str())
+    }
+
     /// Set terminal size (sync version for initial setup)
     pub fn set_size(&mut self, rows: u16, cols: u16) {
         self.size = (rows, cols);
@@ -806,11 +814,13 @@ impl TuiApp {
         }
 
         // Render status bar
-        let active_name = self.sessions.get(self.active_idx).map(|s| s.name.as_str());
         let mut status_bar = StatusBar::new(self.sessions.len(), self.max_sessions)
             .notifications(self.notifications);
-        if let Some(name) = active_name {
-            status_bar = status_bar.active_session(name);
+        if let Some(session) = self.sessions.get(self.active_idx) {
+            status_bar = status_bar.active_session(&session.name);
+            if let Some(branch) = self.find_branch_for_session(&session.id.to_string()) {
+                status_bar = status_bar.active_branch(branch);
+            }
         }
         frame.render_widget(status_bar, chunks[2]);
 
@@ -818,13 +828,19 @@ impl TuiApp {
         match self.state {
             AppState::WorkspacePopup => {
                 let popup_area = centered_rect(60, 70, area);
+                // Clone worktrees first for branch lookup
+                let worktrees = self.worktrees.clone();
                 let session_items: Vec<SessionItem> = self
                     .sessions
                     .iter()
-                    .map(|s| SessionItem::new(&s.name, StatusIndicator::from(&s.status)))
+                    .map(|s| {
+                        let branch = worktrees
+                            .iter()
+                            .find(|wt| wt.session_id == s.id.to_string())
+                            .map(|wt| wt.branch.clone());
+                        SessionItem::new(&s.name, StatusIndicator::from(&s.status)).branch(branch)
+                    })
                     .collect();
-                // Clone worktrees and input to avoid borrow conflicts
-                let worktrees = self.worktrees.clone();
                 let input = self.popup_state.input.clone();
                 let cursor = self.popup_state.cursor;
                 let section = self.popup_state.section;
