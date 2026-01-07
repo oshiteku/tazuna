@@ -245,4 +245,58 @@ mod tests {
         assert_eq!(buf[(0, 0)].symbol(), " ");
         assert_eq!(buf[(13, 0)].symbol(), " "); // Where '!' was
     }
+
+    #[test]
+    fn test_cell_to_style_italic() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        // Italic text: ESC[3m
+        parser.process(b"\x1b[3mItalic\x1b[0m");
+
+        let screen = parser.screen();
+        let cell = screen.cell(0, 0).unwrap();
+        let style = cell_to_style(cell);
+
+        assert!(style.add_modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn test_cell_to_style_underline() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        // Underline text: ESC[4m
+        parser.process(b"\x1b[4mUnderline\x1b[0m");
+
+        let screen = parser.screen();
+        let cell = screen.cell(0, 0).unwrap();
+        let style = cell_to_style(cell);
+
+        assert!(style.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn test_cell_to_style_inverse() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        // Inverse text: ESC[7m
+        parser.process(b"\x1b[7mInverse\x1b[0m");
+
+        let screen = parser.screen();
+        let cell = screen.cell(0, 0).unwrap();
+        let style = cell_to_style(cell);
+
+        assert!(style.add_modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn test_render_with_large_scroll_offset() {
+        let mut parser = vt100::Parser::new(5, 80, 0);
+        // Write a few lines
+        parser.process(b"Line 1\nLine 2\nLine 3");
+
+        // Scroll offset larger than screen content
+        let view = TerminalView::new(&parser).scroll_offset(100);
+        let area = Rect::new(0, 0, 80, 5);
+        let mut buf = Buffer::empty(area);
+
+        // Should not panic, just render from start
+        view.render(area, &mut buf);
+    }
 }

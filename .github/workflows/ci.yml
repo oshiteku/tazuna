@@ -56,6 +56,7 @@ jobs:
 
       - name: Run coverage
         run: |
+          set -o pipefail
           echo "## 📊 Coverage Report" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           cargo tarpaulin --skip-clean --color never --fail-under 80 2>&1 | tail -20 >> $GITHUB_STEP_SUMMARY

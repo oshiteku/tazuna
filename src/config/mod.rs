@@ -330,4 +330,42 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.worktree.pull_strategy, PullStrategy::Merge);
     }
+
+    #[test]
+    fn default_path_returns_config_toml() {
+        let path = Config::default_path();
+        assert!(path.to_string_lossy().contains("jinba"));
+        assert!(path.to_string_lossy().ends_with("config.toml"));
+    }
+
+    #[test]
+    fn load_from_invalid_toml() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let config_path = temp.path().join("config.toml");
+        std::fs::write(&config_path, "invalid [ toml syntax").expect("write config");
+
+        let result = Config::load_from(&config_path);
+        assert!(result.is_err());
+        assert!(matches!(
+            result.expect_err("should be parse error"),
+            ConfigError::ParseFailed(_)
+        ));
+    }
+
+    #[test]
+    fn load_from_valid_toml() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let config_path = temp.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            r"
+            [session]
+            max_sessions = 15
+            ",
+        )
+        .expect("write config");
+
+        let config = Config::load_from(&config_path).expect("load config");
+        assert_eq!(config.session.max_sessions, 15);
+    }
 }

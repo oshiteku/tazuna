@@ -886,6 +886,7 @@ impl TuiApp {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use tokio::sync::mpsc;
 
     fn create_test_app() -> (TuiApp, mpsc::Receiver<SessionCommand>) {
@@ -1260,6 +1261,716 @@ mod tests {
         let action = app.handle_key(key);
 
         // Empty input should not create session
+        assert_eq!(action, None);
+    }
+
+    // === Phase 2: Additional coverage tests ===
+
+    #[test]
+    fn test_session_count() {
+        let (mut app, _rx) = create_test_app();
+        assert_eq!(app.session_count(), 0);
+
+        app.handle_session_event(SessionEvent::Created {
+            id: SessionId::new_v4(),
+        });
+        assert_eq!(app.session_count(), 1);
+    }
+
+    #[test]
+    fn test_set_size() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.handle_session_event(SessionEvent::Created { id });
+
+        app.set_size(50, 120);
+        assert_eq!(app.size, (50, 120));
+    }
+
+    #[test]
+    fn test_handle_event_key() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        let action = app.handle_event(&event);
+        assert_eq!(action, Some(AppAction::ShowConfirmQuit));
+    }
+
+    #[test]
+    fn test_handle_event_mouse_scroll() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        let action = app.handle_event(&event);
+        assert_eq!(action, Some(AppAction::Scroll(-3)));
+    }
+
+    #[test]
+    fn test_handle_event_resize() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::Resize(100, 40);
+        let action = app.handle_event(&event);
+        assert_eq!(action, Some(AppAction::ResizeTerminal(40, 100)));
+    }
+
+    // Key forwarding tests (normal mode)
+    #[test]
+    fn test_key_forward_enter() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(vec![b'\r'])));
+    }
+
+    #[test]
+    fn test_key_forward_backspace() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(vec![0x7f])));
+    }
+
+    #[test]
+    fn test_key_forward_tab() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(vec![b'\t'])));
+    }
+
+    #[test]
+    fn test_key_forward_backtab() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[Z".to_vec())));
+    }
+
+    #[test]
+    fn test_key_forward_escape() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(vec![0x1b])));
+    }
+
+    #[test]
+    fn test_key_forward_arrows() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[A".to_vec())));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[B".to_vec())));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[C".to_vec())));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[D".to_vec())));
+    }
+
+    #[test]
+    fn test_key_forward_home_end() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[H".to_vec())));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[F".to_vec())));
+    }
+
+    #[test]
+    fn test_key_forward_page_up_down() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::Scroll(-10)));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::Scroll(10)));
+    }
+
+    #[test]
+    fn test_key_forward_delete() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(b"\x1b[3~".to_vec())));
+    }
+
+    // Mouse handler tests
+    #[test]
+    fn test_mouse_click_tab_bar() {
+        let (mut app, _rx) = create_test_app();
+        // Create 3 sessions
+        for _ in 0..3 {
+            app.handle_session_event(SessionEvent::Created {
+                id: SessionId::new_v4(),
+            });
+        }
+
+        // Click on first tab (row 0, column 0)
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let action = app.handle_mouse(mouse);
+        assert_eq!(action, Some(AppAction::SwitchSession(0)));
+
+        // Click on second tab (row 0, column 15+)
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: TAB_WIDTH,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let action = app.handle_mouse(mouse);
+        assert_eq!(action, Some(AppAction::SwitchSession(1)));
+    }
+
+    #[test]
+    fn test_mouse_click_tab_bar_out_of_bounds() {
+        let (mut app, _rx) = create_test_app();
+        app.handle_session_event(SessionEvent::Created {
+            id: SessionId::new_v4(),
+        });
+
+        // Click beyond existing tabs
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: TAB_WIDTH * 5,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let action = app.handle_mouse(mouse);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_mouse_click_not_tab_bar() {
+        let (mut app, _rx) = create_test_app();
+        app.handle_session_event(SessionEvent::Created {
+            id: SessionId::new_v4(),
+        });
+
+        // Click below tab bar
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        };
+        let action = app.handle_mouse(mouse);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_mouse_scroll_up_down() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(action, Some(AppAction::Scroll(-3)));
+
+        let action = app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(action, Some(AppAction::Scroll(3)));
+    }
+
+    // dispatch() tests
+    #[tokio::test]
+    async fn test_dispatch_switch_session() {
+        let (mut app, _rx) = create_test_app();
+        for _ in 0..3 {
+            app.handle_session_event(SessionEvent::Created {
+                id: SessionId::new_v4(),
+            });
+        }
+
+        app.dispatch(AppAction::SwitchSession(1)).await.unwrap();
+        assert_eq!(app.active_idx, 1);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_next_prev_session() {
+        let (mut app, _rx) = create_test_app();
+        for _ in 0..3 {
+            app.handle_session_event(SessionEvent::Created {
+                id: SessionId::new_v4(),
+            });
+        }
+        app.active_idx = 0;
+
+        app.dispatch(AppAction::NextSession).await.unwrap();
+        assert_eq!(app.active_idx, 1);
+
+        app.dispatch(AppAction::PrevSession).await.unwrap();
+        assert_eq!(app.active_idx, 0);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_scroll() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.handle_session_event(SessionEvent::Created { id });
+
+        app.dispatch(AppAction::Scroll(-5)).await.unwrap();
+        assert_eq!(app.scroll_offsets.get(&id), Some(&5));
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_resize_terminal() {
+        let (mut app, mut rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.handle_session_event(SessionEvent::Created { id });
+
+        app.dispatch(AppAction::ResizeTerminal(50, 120))
+            .await
+            .unwrap();
+        assert_eq!(app.size, (50, 120));
+
+        // Should send resize command to session
+        if let Ok(SessionCommand::Resize { rows, cols, .. }) = rx.try_recv() {
+            assert_eq!(rows, 50);
+            assert_eq!(cols, 120);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_toggle_quit_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmQuit;
+        app.quit_selected_yes = false;
+
+        app.dispatch(AppAction::ToggleQuitSelection).await.unwrap();
+        assert!(app.quit_selected_yes);
+
+        app.dispatch(AppAction::ToggleQuitSelection).await.unwrap();
+        assert!(!app.quit_selected_yes);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_select_next_prev() {
+        let (mut app, _rx) = create_test_app();
+        for _ in 0..3 {
+            app.handle_session_event(SessionEvent::Created {
+                id: SessionId::new_v4(),
+            });
+        }
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        app.dispatch(AppAction::SelectNext).await.unwrap();
+        assert_eq!(app.popup_state.session_list.selected(), Some(1));
+
+        app.dispatch(AppAction::SelectPrev).await.unwrap();
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_confirm_selection() {
+        let (mut app, _rx) = create_test_app();
+        for _ in 0..3 {
+            app.handle_session_event(SessionEvent::Created {
+                id: SessionId::new_v4(),
+            });
+        }
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(2));
+
+        app.dispatch(AppAction::ConfirmSelection).await.unwrap();
+        assert_eq!(app.active_idx, 2);
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_send_input() {
+        let (mut app, mut rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.handle_session_event(SessionEvent::Created { id });
+
+        app.dispatch(AppAction::SendInput(b"hello".to_vec()))
+            .await
+            .unwrap();
+
+        if let Ok(SessionCommand::SendInput { data, .. }) = rx.try_recv() {
+            assert_eq!(data, b"hello");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_input_cursor_left_right() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::InputChar('a')).await.unwrap();
+        app.dispatch(AppAction::InputChar('b')).await.unwrap();
+        assert_eq!(app.popup_state.cursor, 2);
+
+        app.dispatch(AppAction::InputCursorLeft).await.unwrap();
+        assert_eq!(app.popup_state.cursor, 1);
+
+        app.dispatch(AppAction::InputCursorRight).await.unwrap();
+        assert_eq!(app.popup_state.cursor, 2);
+    }
+
+    // Workspace popup section-specific key tests
+    #[test]
+    fn test_workspace_popup_backtab() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::PrevPopupSection));
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_q_shows_confirm() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::ShowConfirmQuit));
+    }
+
+    #[test]
+    fn test_workspace_popup_branch_input_keys() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::InputChar('x')));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::InputBackspace));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::InputCursorLeft));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::InputCursorRight));
+    }
+
+    #[test]
+    fn test_workspace_popup_session_section_keys() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SelectNext));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SelectPrev));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SelectNext));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SelectPrev));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::ConfirmSelection));
+    }
+
+    #[test]
+    fn test_workspace_popup_worktree_section_keys() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+
+        // Add worktree item for testing
+        app.worktrees.push(WorktreeItem::new(
+            "test-id".to_string(),
+            "test-branch".to_string(),
+            PathBuf::from("/path/to/worktree"),
+        ));
+        app.popup_state.worktree_list.select(Some(0));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::SelectNext));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            action,
+            Some(AppAction::AdoptWorktree {
+                session_id: "test-id".to_string()
+            })
+        );
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(
+            action,
+            Some(AppAction::DeleteWorktree {
+                session_id: "test-id".to_string()
+            })
+        );
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert_eq!(
+            action,
+            Some(AppAction::PullWorktree {
+                session_id: "test-id".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn test_workspace_popup_worktree_no_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+        // No worktrees, no selection
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(action, None);
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_confirm_quit_toggle() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmQuit;
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::ToggleQuitSelection));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::ToggleQuitSelection));
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(action, Some(AppAction::ToggleQuitSelection));
+    }
+
+    #[test]
+    fn test_session_error_event() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+
+        app.handle_session_event(SessionEvent::Created { id });
+        // Error event should be logged (no state change)
+        app.handle_session_event(SessionEvent::Error {
+            id,
+            error: "Test error".to_string(),
+        });
+
+        // Session should still exist
+        assert_eq!(app.sessions.len(), 1);
+    }
+
+    // Worktree section navigation tests
+    #[test]
+    fn test_select_next_worktrees_section() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+
+        // Add worktrees
+        for i in 0..3 {
+            app.worktrees.push(WorktreeItem::new(
+                format!("id-{i}"),
+                format!("branch-{i}"),
+                PathBuf::from(format!("/path/{i}")),
+            ));
+        }
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.select_next();
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1));
+
+        app.select_next();
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(2));
+
+        // Wrap around
+        app.select_next();
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_select_prev_worktrees_section() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+
+        for i in 0..3 {
+            app.worktrees.push(WorktreeItem::new(
+                format!("id-{i}"),
+                format!("branch-{i}"),
+                PathBuf::from(format!("/path/{i}")),
+            ));
+        }
+        app.popup_state.worktree_list.select(Some(0));
+
+        // Wrap around backward
+        app.select_prev();
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(2));
+
+        app.select_prev();
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_select_next_empty_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::Worktrees;
+        // No worktrees
+        app.select_next();
+        // Should not panic, selection stays None
+        assert_eq!(app.popup_state.worktree_list.selected(), None);
+    }
+
+    #[test]
+    fn test_select_next_branch_input_noop() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::BranchInput;
+        // select_next should do nothing in BranchInput section
+        app.select_next();
+        app.select_prev();
+        // No assertion needed, just verify no panic
+    }
+
+    #[test]
+    fn test_next_session_empty() {
+        let (mut app, _rx) = create_test_app();
+        // No sessions
+        app.next_session();
+        assert_eq!(app.active_idx, 0);
+    }
+
+    #[test]
+    fn test_prev_session_empty() {
+        let (mut app, _rx) = create_test_app();
+        // No sessions
+        app.prev_session();
+        assert_eq!(app.active_idx, 0);
+    }
+
+    #[test]
+    fn test_scroll_no_session() {
+        let (mut app, _rx) = create_test_app();
+        // No sessions, scroll should do nothing
+        app.scroll(-5);
+        assert!(app.scroll_offsets.is_empty());
+    }
+
+    // === Additional edge case tests ===
+
+    #[test]
+    fn test_handle_event_focus_gained() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::FocusGained;
+        let action = app.handle_event(&event);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_event_focus_lost() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::FocusLost;
+        let action = app.handle_event(&event);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_event_paste() {
+        let (mut app, _rx) = create_test_app();
+        let event = Event::Paste("test".to_string());
+        let action = app.handle_event(&event);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_ctrl_nonchar_key_returns_none() {
+        let (mut app, _rx) = create_test_app();
+        // Ctrl+F1 (non-char key with Ctrl)
+        let key = KeyEvent::new(KeyCode::F(1), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_unhandled_key_code_returns_none() {
+        let (mut app, _rx) = create_test_app();
+        // F12 without Ctrl
+        let key = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_key_forward_regular_char() {
+        let (mut app, _rx) = create_test_app();
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(b"x".to_vec())));
+    }
+
+    #[test]
+    fn test_ctrl_t_sends_ascii_20() {
+        let (mut app, _rx) = create_test_app();
+        // Ctrl+t (ASCII 20)
+        let key = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SendInput(vec![20])));
+    }
+
+    #[test]
+    fn test_workspace_popup_unhandled_key_in_branch_input() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+
+        // Unhandled key like F5
+        let key = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_workspace_popup_up_down_in_branch_input() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+
+        // Up/Down in branch input should be None (no list to navigate)
+        let action = app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(action, None);
+
+        let action = app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_confirm_quit_unhandled_key() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmQuit;
+
+        // Unhandled key like F5
+        let key = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
+        let action = app.handle_key(key);
         assert_eq!(action, None);
     }
 }

@@ -871,4 +871,49 @@ mod tests {
         }
         output
     }
+
+    #[test]
+    fn session_list_popup_title_builder() {
+        let sessions = vec![SessionItem::new("test", StatusIndicator::Running)];
+        let popup = SessionListPopup::new(&sessions).title("Custom Title");
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        let mut state = ListState::default();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Custom Title"));
+    }
+
+    #[test]
+    fn confirm_quit_popup_select_yes() {
+        let popup = ConfirmQuitPopup::new().select_yes();
+        assert!(popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_quit_popup_select_no() {
+        let popup = ConfirmQuitPopup::new().select_yes().select_no();
+        assert!(!popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_quit_popup_default_impl() {
+        let popup = ConfirmQuitPopup::default();
+        assert!(!popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_quit_popup_renders_yes_selected() {
+        let popup = ConfirmQuitPopup::new().select_yes();
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("[Y]es"));
+        assert!(output.contains("[N]o"));
+    }
 }
