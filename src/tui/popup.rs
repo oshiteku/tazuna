@@ -170,6 +170,8 @@ pub struct SessionItem {
     pub name: String,
     /// Status indicator
     pub status: StatusIndicator,
+    /// Branch name (if associated with a worktree)
+    pub branch: Option<String>,
 }
 
 impl SessionItem {
@@ -179,7 +181,15 @@ impl SessionItem {
         Self {
             name: name.into(),
             status,
+            branch: None,
         }
+    }
+
+    /// Set branch name
+    #[must_use]
+    pub fn branch(mut self, branch: Option<String>) -> Self {
+        self.branch = branch;
+        self
     }
 }
 
@@ -408,7 +418,14 @@ impl<'a> WorkspacePopup<'a> {
                     Style::default().fg(session.status.color()),
                 );
                 let name = Span::raw(&session.name);
-                ListItem::new(Line::from(vec![indicator, name]))
+                let mut spans = vec![indicator, name];
+                if let Some(branch) = &session.branch {
+                    spans.push(Span::styled(
+                        format!(" ({branch})"),
+                        Style::default().fg(Color::Gray),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
             })
             .collect();
 
@@ -518,6 +535,23 @@ mod tests {
         assert_eq!(inner.height, 5);
         assert_eq!(inner.x, 15);
         assert_eq!(inner.y, 12);
+    }
+
+    #[test]
+    fn test_session_item_with_branch() {
+        let item = SessionItem::new("my-session", StatusIndicator::Running)
+            .branch(Some("feature/auth".to_string()));
+
+        assert_eq!(item.name, "my-session");
+        assert_eq!(item.branch, Some("feature/auth".to_string()));
+    }
+
+    #[test]
+    fn test_session_item_without_branch() {
+        let item = SessionItem::new("my-session", StatusIndicator::Running);
+
+        assert_eq!(item.name, "my-session");
+        assert_eq!(item.branch, None);
     }
 
     #[test]

@@ -111,6 +111,8 @@ pub struct SessionSnapshot {
     pub name: String,
     /// Session status
     pub status: SessionStatus,
+    /// Branch name (if associated with a worktree)
+    pub branch: Option<String>,
 }
 
 /// TUI application
@@ -735,13 +737,14 @@ impl TuiApp {
     /// Handle session event from manager
     pub fn handle_session_event(&mut self, event: SessionEvent) {
         match event {
-            SessionEvent::Created { id } => {
+            SessionEvent::Created { id, branch } => {
                 // Create new session snapshot
                 let name = format!("session-{}", self.sessions.len() + 1);
                 self.sessions.push(SessionSnapshot {
                     id,
                     name,
                     status: SessionStatus::Running,
+                    branch,
                 });
 
                 // Create terminal buffer
@@ -806,11 +809,13 @@ impl TuiApp {
         }
 
         // Render status bar
-        let active_name = self.sessions.get(self.active_idx).map(|s| s.name.as_str());
         let mut status_bar = StatusBar::new(self.sessions.len(), self.max_sessions)
             .notifications(self.notifications);
-        if let Some(name) = active_name {
-            status_bar = status_bar.active_session(name);
+        if let Some(session) = self.sessions.get(self.active_idx) {
+            status_bar = status_bar.active_session(&session.name);
+            if let Some(branch) = &session.branch {
+                status_bar = status_bar.active_branch(branch);
+            }
         }
         frame.render_widget(status_bar, chunks[2]);
 
@@ -818,13 +823,15 @@ impl TuiApp {
         match self.state {
             AppState::WorkspacePopup => {
                 let popup_area = centered_rect(60, 70, area);
+                let worktrees = self.worktrees.clone();
                 let session_items: Vec<SessionItem> = self
                     .sessions
                     .iter()
-                    .map(|s| SessionItem::new(&s.name, StatusIndicator::from(&s.status)))
+                    .map(|s| {
+                        SessionItem::new(&s.name, StatusIndicator::from(&s.status))
+                            .branch(s.branch.clone())
+                    })
                     .collect();
-                // Clone worktrees and input to avoid borrow conflicts
-                let worktrees = self.worktrees.clone();
                 let input = self.popup_state.input.clone();
                 let cursor = self.popup_state.cursor;
                 let section = self.popup_state.section;
@@ -975,7 +982,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.sessions[0].id, id);
@@ -988,7 +995,7 @@ mod tests {
         let id = SessionId::new_v4();
 
         // Create session first
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         // Send output
         app.handle_session_event(SessionEvent::Output {
@@ -1013,7 +1020,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
         app.handle_session_event(SessionEvent::TitleChanged {
             id,
             title: "My Session".to_string(),
@@ -1027,7 +1034,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
         app.handle_session_event(SessionEvent::Terminated {
             id,
             exit_code: Some(0),
@@ -1047,6 +1054,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1063,6 +1071,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1078,6 +1087,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1093,7 +1103,7 @@ mod tests {
     fn test_scroll() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         app.scroll(-5);
         assert_eq!(app.scroll_offsets.get(&id), Some(&5));
@@ -1134,6 +1144,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1274,6 +1285,7 @@ mod tests {
 
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
+            branch: None,
         });
         assert_eq!(app.session_count(), 1);
     }
@@ -1282,7 +1294,7 @@ mod tests {
     fn test_set_size() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         app.set_size(50, 120);
         assert_eq!(app.size, (50, 120));
@@ -1413,6 +1425,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1442,6 +1455,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
+            branch: None,
         });
 
         // Click beyond existing tabs
@@ -1460,6 +1474,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
+            branch: None,
         });
 
         // Click below tab bar
@@ -1501,6 +1516,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
 
@@ -1514,6 +1530,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
         app.active_idx = 0;
@@ -1529,7 +1546,7 @@ mod tests {
     async fn test_dispatch_scroll() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         app.dispatch(AppAction::Scroll(-5)).await.unwrap();
         assert_eq!(app.scroll_offsets.get(&id), Some(&5));
@@ -1539,7 +1556,7 @@ mod tests {
     async fn test_dispatch_resize_terminal() {
         let (mut app, mut rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         app.dispatch(AppAction::ResizeTerminal(50, 120))
             .await
@@ -1572,6 +1589,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
         app.state = AppState::WorkspacePopup;
@@ -1591,6 +1609,7 @@ mod tests {
         for _ in 0..3 {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
+                branch: None,
             });
         }
         app.state = AppState::WorkspacePopup;
@@ -1606,7 +1625,7 @@ mod tests {
     async fn test_dispatch_send_input() {
         let (mut app, mut rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
 
         app.dispatch(AppAction::SendInput(b"hello".to_vec()))
             .await
@@ -1771,7 +1790,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id });
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
         // Error event should be logged (no state change)
         app.handle_session_event(SessionEvent::Error {
             id,
