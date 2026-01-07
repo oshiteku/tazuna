@@ -1,7 +1,7 @@
 //! Native git worktree implementation.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use uuid::Uuid;
@@ -309,6 +309,51 @@ impl WorktreeManager for NativeWorktreeManager {
             .current_dir(&worktree_path)
             .args(&args)
             .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(())
+    }
+
+    fn remove_worktree_path(&self, path: &Path) -> Result<(), WorktreeError> {
+        if !path.exists() {
+            return Err(WorktreeError::WorktreePathNotFound {
+                path: path.to_path_buf(),
+            });
+        }
+
+        // git worktree remove --force <path>
+        let output = Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["worktree", "remove", "--force"])
+            .arg(path)
+            .output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(())
+    }
+
+    fn git_pull_path(&self, path: &Path, strategy: PullStrategy) -> Result<(), WorktreeError> {
+        if !path.exists() {
+            return Err(WorktreeError::WorktreePathNotFound {
+                path: path.to_path_buf(),
+            });
+        }
+
+        // Build git pull command based on strategy
+        let mut args = vec!["pull"];
+        if matches!(strategy, PullStrategy::Rebase) {
+            args.push("--rebase");
+        }
+
+        let output = Command::new("git").current_dir(path).args(&args).output()?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -705,5 +750,62 @@ mod tests {
         let paths: Vec<_> = worktrees.iter().map(|w| &w.path).collect();
         assert!(paths.contains(&&wt1_path));
         assert!(paths.contains(&&wt2_path));
+    }
+
+    #[test]
+    fn remove_worktree_path_success() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let path = manager.create_worktree("test-session", None).unwrap();
+        assert!(path.exists());
+
+        manager.remove_worktree_path(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn remove_worktree_path_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.remove_worktree_path(Path::new("/nonexistent/path"));
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn git_pull_path_worktree_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.git_pull_path(Path::new("/nonexistent/path"), PullStrategy::Merge);
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn git_pull_path_no_remote() {
+        // Local repo without remote - git pull will fail
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let path = manager.create_worktree("test-session", None).unwrap();
+
+        // Without a remote, git pull should fail with GitFailed
+        let result = manager.git_pull_path(&path, PullStrategy::Merge);
+        assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
+
+        // Same for rebase
+        let result = manager.git_pull_path(&path, PullStrategy::Rebase);
+        assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
     }
 }

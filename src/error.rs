@@ -120,6 +120,13 @@ pub enum WorktreeError {
         session_id: String,
     },
 
+    /// Worktree path not found
+    #[error("worktree path not found: {}", path.display())]
+    WorktreePathNotFound {
+        /// Path that was not found
+        path: PathBuf,
+    },
+
     /// IO error
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
@@ -223,6 +230,15 @@ mod tests {
         };
         assert!(err.to_string().contains("worktree not found"));
         assert!(err.to_string().contains("session-456"));
+    }
+
+    #[test]
+    fn worktree_error_worktree_path_not_found_display() {
+        let err = WorktreeError::WorktreePathNotFound {
+            path: PathBuf::from("/some/path"),
+        };
+        assert!(err.to_string().contains("worktree path not found"));
+        assert!(err.to_string().contains("/some/path"));
     }
 
     #[test]

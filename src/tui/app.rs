@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Stdout;
+use std::path::{Path, PathBuf};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -82,11 +83,11 @@ pub enum AppAction {
     /// Create session with branch name (input field → create worktree + session)
     CreateSessionWithBranch(String),
     /// Adopt existing worktree (start session in it)
-    AdoptWorktree { session_id: String },
+    AdoptWorktree { path: PathBuf },
     /// Delete worktree without active session
-    DeleteWorktree { session_id: String },
+    DeleteWorktree { path: PathBuf },
     /// Git pull on worktree
-    PullWorktree { session_id: String },
+    PullWorktree { path: PathBuf },
     /// Input character for branch field
     InputChar(char),
     /// Delete char in input (backspace)
@@ -331,13 +332,13 @@ impl TuiApp {
             KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
             KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
             KeyCode::Enter => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
-                session_id: w.session_id.clone(),
+                path: w.path.clone(),
             }),
             KeyCode::Char('d') => self.selected_worktree().map(|w| AppAction::DeleteWorktree {
-                session_id: w.session_id.clone(),
+                path: w.path.clone(),
             }),
             KeyCode::Char('p') => self.selected_worktree().map(|w| AppAction::PullWorktree {
-                session_id: w.session_id.clone(),
+                path: w.path.clone(),
             }),
             _ => None,
         }
@@ -451,16 +452,16 @@ impl TuiApp {
                 self.popup_state.clear_input();
                 self.state = AppState::Normal;
             }
-            AppAction::AdoptWorktree { session_id } => {
-                self.adopt_worktree(&session_id).await?;
+            AppAction::AdoptWorktree { path } => {
+                self.adopt_worktree(&path).await?;
                 self.state = AppState::Normal;
             }
-            AppAction::DeleteWorktree { session_id } => {
-                self.delete_worktree(&session_id).await?;
+            AppAction::DeleteWorktree { path } => {
+                self.delete_worktree(&path).await?;
                 self.refresh_worktrees().await;
             }
-            AppAction::PullWorktree { session_id } => {
-                self.pull_worktree(&session_id).await?;
+            AppAction::PullWorktree { path } => {
+                self.pull_worktree(&path).await?;
             }
             AppAction::InputChar(c) => {
                 self.popup_state.input_char(c);
@@ -519,11 +520,11 @@ impl TuiApp {
     }
 
     /// Adopt existing worktree (start session in it)
-    async fn adopt_worktree(&mut self, session_id: &str) -> Result<(), SessionError> {
+    async fn adopt_worktree(&mut self, path: &Path) -> Result<(), SessionError> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(SessionCommand::CreateFromWorktree {
-                worktree_session_id: session_id.to_string(),
+                worktree_path: path.to_path_buf(),
                 cmd: "claude".to_string(),
                 args: vec![],
                 rows: self.size.0,
@@ -567,12 +568,12 @@ impl TuiApp {
         }
     }
 
-    /// Delete worktree by session ID
-    async fn delete_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+    /// Delete worktree by path
+    async fn delete_worktree(&self, path: &Path) -> Result<(), SessionError> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(SessionCommand::DeleteWorktree {
-                session_id: session_id.to_string(),
+                path: path.to_path_buf(),
                 response_tx,
             })
             .await
@@ -589,12 +590,12 @@ impl TuiApp {
         Ok(())
     }
 
-    /// Git pull on worktree by session ID
-    async fn pull_worktree(&self, session_id: &str) -> Result<(), SessionError> {
+    /// Git pull on worktree by path
+    async fn pull_worktree(&self, path: &Path) -> Result<(), SessionError> {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         self.cmd_tx
             .send(SessionCommand::PullWorktree {
-                session_id: session_id.to_string(),
+                path: path.to_path_buf(),
                 response_tx,
             })
             .await
@@ -1715,7 +1716,7 @@ mod tests {
         assert_eq!(
             action,
             Some(AppAction::AdoptWorktree {
-                session_id: "test-id".to_string()
+                path: PathBuf::from("/path/to/worktree")
             })
         );
 
@@ -1723,7 +1724,7 @@ mod tests {
         assert_eq!(
             action,
             Some(AppAction::DeleteWorktree {
-                session_id: "test-id".to_string()
+                path: PathBuf::from("/path/to/worktree")
             })
         );
 
@@ -1731,7 +1732,7 @@ mod tests {
         assert_eq!(
             action,
             Some(AppAction::PullWorktree {
-                session_id: "test-id".to_string()
+                path: PathBuf::from("/path/to/worktree")
             })
         );
     }
