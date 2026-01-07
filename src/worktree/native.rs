@@ -4,6 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use uuid::Uuid;
+
 use crate::config::{PullStrategy, WorktreeConfig};
 use crate::error::WorktreeError;
 
@@ -233,31 +235,26 @@ impl WorktreeManager for NativeWorktreeManager {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let jinba_worktrees_dir = self.base_path.join(&self.repo_name);
 
         let mut worktrees = Vec::new();
         let mut current_path: Option<PathBuf> = None;
         let mut current_branch: Option<String> = None;
 
-        let try_push_worktree =
+        let push_worktree =
             |worktrees: &mut Vec<WorktreeInfo>, path: PathBuf, branch: Option<String>| {
-                if path.starts_with(&jinba_worktrees_dir)
-                    && let Some(session_id) = path.file_name().and_then(|s| s.to_str())
-                {
-                    worktrees.push(WorktreeInfo {
-                        session_id: session_id.to_string(),
-                        path,
-                        // Use "HEAD" for detached HEAD state
-                        branch: branch.unwrap_or_else(|| "HEAD".to_string()),
-                    });
-                }
+                worktrees.push(WorktreeInfo {
+                    session_id: Uuid::new_v4().to_string(),
+                    path,
+                    // Use "HEAD" for detached HEAD state
+                    branch: branch.unwrap_or_else(|| "HEAD".to_string()),
+                });
             };
 
         for line in stdout.lines() {
             if let Some(path_str) = line.strip_prefix("worktree ") {
-                // Save previous worktree if it was in .jinba/worktrees/
+                // Save previous worktree
                 if let Some(path) = current_path.take() {
-                    try_push_worktree(&mut worktrees, path, current_branch.take());
+                    push_worktree(&mut worktrees, path, current_branch.take());
                 }
                 current_path = Some(PathBuf::from(path_str));
                 current_branch = None;
@@ -274,7 +271,7 @@ impl WorktreeManager for NativeWorktreeManager {
 
         // Handle last worktree
         if let Some(path) = current_path {
-            try_push_worktree(&mut worktrees, path, current_branch);
+            push_worktree(&mut worktrees, path, current_branch);
         }
 
         Ok(worktrees)
@@ -423,8 +420,13 @@ mod tests {
             .unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
-        assert_eq!(worktrees.len(), 1);
-        assert_eq!(worktrees[0].branch, "feature/custom");
+        // 1 main + 1 created = 2
+        assert_eq!(worktrees.len(), 2);
+        let wt = worktrees.iter().find(|w| w.branch == "feature/custom");
+        assert!(
+            wt.is_some(),
+            "Expected worktree with branch 'feature/custom'"
+        );
     }
 
     #[test]
@@ -483,13 +485,15 @@ mod tests {
     }
 
     #[test]
-    fn list_worktrees_empty() {
+    fn list_worktrees_includes_main() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
         let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
-        assert!(worktrees.is_empty());
+        // Main worktree is always included
+        assert_eq!(worktrees.len(), 1);
+        assert_eq!(worktrees[0].path, temp_dir.path());
     }
 
     #[test]
@@ -502,11 +506,21 @@ mod tests {
         manager.create_worktree("session-2", None).unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
-        assert_eq!(worktrees.len(), 2);
+        // 1 main + 2 created = 3
+        assert_eq!(worktrees.len(), 3);
 
+        // Session IDs are UUIDs, verify all unique
         let session_ids: Vec<_> = worktrees.iter().map(|w| w.session_id.as_str()).collect();
-        assert!(session_ids.contains(&"session-1"));
-        assert!(session_ids.contains(&"session-2"));
+        let unique_count = session_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        assert_eq!(unique_count, 3);
+
+        // Verify each session_id is valid UUID format
+        for id in &session_ids {
+            assert!(Uuid::parse_str(id).is_ok(), "Invalid UUID: {id}");
+        }
     }
 
     #[test]
@@ -531,7 +545,8 @@ mod tests {
         manager.create_worktree("test", None).unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
-        assert_eq!(worktrees[0].branch, "wt/test");
+        let wt = worktrees.iter().find(|w| w.branch == "wt/test");
+        assert!(wt.is_some(), "Expected worktree with branch 'wt/test'");
     }
 
     #[test]
@@ -671,7 +686,7 @@ mod tests {
             NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config.clone()).unwrap();
 
         // Create worktrees from main
-        main_manager.create_worktree("session-1", None).unwrap();
+        let wt1_path = main_manager.create_worktree("session-1", None).unwrap();
         let wt2_path = main_manager.create_worktree("session-2", None).unwrap();
 
         let original_cwd = std::env::current_dir().unwrap();
@@ -682,12 +697,13 @@ mod tests {
 
         std::env::set_current_dir(&original_cwd).unwrap();
 
-        // Must see both sessions
+        // Must see all worktrees: main + session-1 + session-2 = 3
         let worktrees = discovered.list_worktrees().unwrap();
-        assert_eq!(worktrees.len(), 2);
+        assert_eq!(worktrees.len(), 3);
 
-        let ids: Vec<_> = worktrees.iter().map(|w| w.session_id.as_str()).collect();
-        assert!(ids.contains(&"session-1"));
-        assert!(ids.contains(&"session-2"));
+        // Verify paths include both created worktrees
+        let paths: Vec<_> = worktrees.iter().map(|w| &w.path).collect();
+        assert!(paths.contains(&&wt1_path));
+        assert!(paths.contains(&&wt2_path));
     }
 }
