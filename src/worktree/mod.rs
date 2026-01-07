@@ -11,6 +11,21 @@ use std::path::{Path, PathBuf};
 use crate::config::PullStrategy;
 use crate::error::WorktreeError;
 
+/// Git repository status for worktree
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitWorktreeStatus {
+    /// Modified/staged files exist
+    pub dirty: bool,
+    /// Commits ahead of upstream
+    pub ahead: u32,
+    /// Commits behind upstream
+    pub behind: u32,
+    /// HEAD detached (no tracking branch)
+    pub detached: bool,
+    /// No upstream configured
+    pub no_upstream: bool,
+}
+
 /// Information about a managed worktree
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -20,6 +35,8 @@ pub struct WorktreeInfo {
     pub path: PathBuf,
     /// Branch name for this worktree
     pub branch: String,
+    /// Git status (dirty, ahead/behind, etc.)
+    pub status: GitWorktreeStatus,
 }
 
 /// Abstraction over git worktree operations
@@ -69,6 +86,18 @@ pub trait WorktreeManager: Send + Sync {
     /// * `path` - Path to the worktree directory
     /// * `strategy` - Merge or rebase strategy
     fn git_pull_path(&self, path: &Path, strategy: PullStrategy) -> Result<(), WorktreeError>;
+
+    /// Get git status for a worktree by path
+    ///
+    /// # Arguments
+    /// * `path` - Path to the worktree directory
+    fn get_status(&self, path: &Path) -> Result<GitWorktreeStatus, WorktreeError>;
+
+    /// Fetch from remote for a worktree by path
+    ///
+    /// # Arguments
+    /// * `path` - Path to the worktree directory
+    fn git_fetch(&self, path: &Path) -> Result<(), WorktreeError>;
 }
 
 #[cfg(test)]
@@ -155,6 +184,7 @@ pub mod mock {
                     session_id: session_id.to_string(),
                     path: path.clone(),
                     branch: branch.clone(),
+                    status: GitWorktreeStatus::default(),
                 },
             );
 
@@ -249,6 +279,41 @@ pub mod mock {
                 })
             }
         }
+
+        fn get_status(&self, path: &Path) -> Result<GitWorktreeStatus, WorktreeError> {
+            let worktrees = self
+                .worktrees
+                .lock()
+                .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
+
+            // Find worktree by path and return its status
+            worktrees
+                .iter()
+                .find(|(_, info)| info.path == path)
+                .map(|(_, info)| info.status.clone())
+                .ok_or_else(|| WorktreeError::WorktreePathNotFound {
+                    path: path.to_path_buf(),
+                })
+        }
+
+        fn git_fetch(&self, path: &Path) -> Result<(), WorktreeError> {
+            let worktrees = self
+                .worktrees
+                .lock()
+                .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
+
+            // Find worktree by path
+            let found = worktrees.iter().any(|(_, info)| info.path == path);
+
+            if found {
+                // Mock: always succeed for existing worktrees
+                Ok(())
+            } else {
+                Err(WorktreeError::WorktreePathNotFound {
+                    path: path.to_path_buf(),
+                })
+            }
+        }
     }
 }
 
@@ -259,15 +324,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn git_worktree_status_default() {
+        let status = GitWorktreeStatus::default();
+        assert!(!status.dirty);
+        assert_eq!(status.ahead, 0);
+        assert_eq!(status.behind, 0);
+        assert!(!status.detached);
+        assert!(!status.no_upstream);
+    }
+
+    #[test]
+    fn git_worktree_status_equality() {
+        let status1 = GitWorktreeStatus {
+            dirty: true,
+            ahead: 3,
+            behind: 2,
+            detached: false,
+            no_upstream: false,
+        };
+        let status2 = GitWorktreeStatus {
+            dirty: true,
+            ahead: 3,
+            behind: 2,
+            detached: false,
+            no_upstream: false,
+        };
+        assert_eq!(status1, status2);
+    }
+
+    #[test]
     fn worktree_info_fields() {
         let info = WorktreeInfo {
             session_id: "test-123".to_string(),
             path: PathBuf::from("/repo/.jinba/worktrees/test-123"),
             branch: "jinba/test-123".to_string(),
+            status: GitWorktreeStatus::default(),
         };
         assert_eq!(info.session_id, "test-123");
         assert_eq!(info.path, PathBuf::from("/repo/.jinba/worktrees/test-123"));
         assert_eq!(info.branch, "jinba/test-123");
+        assert!(!info.status.dirty);
     }
 
     #[test]
@@ -439,6 +535,48 @@ mod tests {
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let result = manager.git_pull_path(Path::new("/nonexistent/path"), PullStrategy::Merge);
+
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn mock_get_status_success() {
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let (path, _) = manager.create_worktree("session-1", None).unwrap();
+
+        let status = manager.get_status(&path).unwrap();
+        // Default status from mock
+        assert!(!status.dirty);
+        assert_eq!(status.ahead, 0);
+        assert_eq!(status.behind, 0);
+    }
+
+    #[test]
+    fn mock_get_status_not_found() {
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let result = manager.get_status(Path::new("/nonexistent/path"));
+
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn mock_git_fetch_success() {
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let (path, _) = manager.create_worktree("session-1", None).unwrap();
+
+        assert!(manager.git_fetch(&path).is_ok());
+    }
+
+    #[test]
+    fn mock_git_fetch_not_found() {
+        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let result = manager.git_fetch(Path::new("/nonexistent/path"));
 
         assert!(matches!(
             result,

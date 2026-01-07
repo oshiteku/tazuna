@@ -20,7 +20,7 @@ use crate::error::SessionError;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
     ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState,
-    WorktreeItem, centered_rect,
+    WorktreeItem, WorktreeLoadingState, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -436,8 +436,11 @@ impl TuiApp {
                 // Reset popup state and initialize selections
                 self.popup_state = WorkspacePopupState::new();
                 self.popup_state.session_list.select(Some(self.active_idx));
-                // Refresh worktrees list from SessionManager
-                self.refresh_worktrees().await;
+                // Set loading state for auto fetch
+                self.popup_state.loading = WorktreeLoadingState::Fetching;
+                // Refresh worktrees with auto fetch
+                self.refresh_worktrees_with_fetch().await;
+                self.popup_state.loading = WorktreeLoadingState::Idle;
                 if !self.worktrees.is_empty() {
                     self.popup_state.worktree_list.select(Some(0));
                 }
@@ -620,9 +623,77 @@ impl TuiApp {
             // Convert WorktreeInfo to WorktreeItem
             self.worktrees = worktree_infos
                 .into_iter()
-                .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path))
+                .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path, info.status))
                 .collect();
         }
+    }
+
+    /// Refresh worktrees with git fetch and status update
+    ///
+    /// 1. List all worktrees
+    /// 2. Git fetch for each worktree
+    /// 3. Get status for each worktree
+    async fn refresh_worktrees_with_fetch(&mut self) {
+        // First, get list of worktrees
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        if self
+            .cmd_tx
+            .send(SessionCommand::ListWorktrees { response_tx })
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        let timeout = tokio::time::timeout(std::time::Duration::from_millis(100), response_rx);
+        let Ok(Ok(worktree_infos)) = timeout.await else {
+            return;
+        };
+
+        // Fetch and get status for each worktree
+        let mut items = Vec::with_capacity(worktree_infos.len());
+        for info in worktree_infos {
+            // Git fetch (ignore errors - remote may not exist)
+            let (fetch_tx, fetch_rx) = tokio::sync::oneshot::channel();
+            let _ = self
+                .cmd_tx
+                .send(SessionCommand::FetchWorktree {
+                    path: info.path.clone(),
+                    response_tx: fetch_tx,
+                })
+                .await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), fetch_rx).await;
+
+            // Get status (use existing status on error)
+            let (status_tx, status_rx) = tokio::sync::oneshot::channel();
+            let status = if self
+                .cmd_tx
+                .send(SessionCommand::GetWorktreeStatus {
+                    path: info.path.clone(),
+                    response_tx: status_tx,
+                })
+                .await
+                .is_ok()
+            {
+                tokio::time::timeout(std::time::Duration::from_millis(500), status_rx)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(Result::ok)
+                    .unwrap_or(info.status)
+            } else {
+                info.status
+            };
+
+            items.push(WorktreeItem::new(
+                info.session_id,
+                info.branch,
+                info.path,
+                status,
+            ));
+        }
+
+        self.worktrees = items;
     }
 
     /// Delete worktree by path
@@ -937,6 +1008,11 @@ impl TuiApp {
                 }
             }
 
+            // Animate throbber when loading
+            if self.popup_state.loading != WorktreeLoadingState::Idle {
+                self.popup_state.throbber_state.calc_next();
+            }
+
             // Check quit
             if self.should_quit {
                 break;
@@ -954,6 +1030,7 @@ impl TuiApp {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::worktree::GitWorktreeStatus;
     use std::path::PathBuf;
     use tokio::sync::mpsc;
 
@@ -1785,6 +1862,7 @@ mod tests {
             "test-id".to_string(),
             "test-branch".to_string(),
             PathBuf::from("/path/to/worktree"),
+            GitWorktreeStatus::default(),
         ));
         app.popup_state.worktree_list.select(Some(0));
 
@@ -1874,6 +1952,7 @@ mod tests {
                 format!("id-{i}"),
                 format!("branch-{i}"),
                 PathBuf::from(format!("/path/{i}")),
+                GitWorktreeStatus::default(),
             ));
         }
         app.popup_state.worktree_list.select(Some(0));
@@ -1900,6 +1979,7 @@ mod tests {
                 format!("id-{i}"),
                 format!("branch-{i}"),
                 PathBuf::from(format!("/path/{i}")),
+                GitWorktreeStatus::default(),
             ));
         }
         app.popup_state.worktree_list.select(Some(0));
