@@ -19,8 +19,8 @@ use tokio::sync::mpsc;
 use crate::error::SessionError;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
-    ConfirmQuitPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState, WorktreeItem,
-    centered_rect,
+    ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState,
+    WorktreeItem, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -29,8 +29,18 @@ use crate::tui::terminal::TerminalView;
 /// Approximate tab width for mouse click detection
 const TAB_WIDTH: u16 = 15;
 
-/// Application state machine
+/// Previous state for returning after error popup
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviousState {
+    /// Normal terminal view
+    #[default]
+    Normal,
+    /// Workspace popup
+    WorkspacePopup,
+}
+
+/// Application state machine
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AppState {
     /// Normal mode - terminal view with tab bar
     #[default]
@@ -39,6 +49,13 @@ pub enum AppState {
     WorkspacePopup,
     /// Confirm quit popup displayed
     ConfirmQuit,
+    /// Error popup displayed
+    ErrorPopup {
+        /// Error message to display
+        message: String,
+        /// State to return to after dismissing
+        previous: PreviousState,
+    },
 }
 
 /// Actions that can be dispatched by input handling
@@ -100,6 +117,8 @@ pub enum AppAction {
     NextPopupSection,
     /// Switch popup section reverse (Shift-Tab)
     PrevPopupSection,
+    /// Dismiss error popup
+    DismissError,
 }
 
 /// Session snapshot for display
@@ -168,8 +187,8 @@ impl TuiApp {
 
     /// Get current application state
     #[must_use]
-    pub fn state(&self) -> AppState {
-        self.state
+    pub fn state(&self) -> &AppState {
+        &self.state
     }
 
     /// Get session count
@@ -229,6 +248,16 @@ impl TuiApp {
             AppState::Normal => self.handle_key_normal(key),
             AppState::WorkspacePopup => self.handle_key_workspace_popup(key),
             AppState::ConfirmQuit => self.handle_key_confirm_quit(key),
+            AppState::ErrorPopup { .. } => self.handle_key_error_popup(key),
+        }
+    }
+
+    /// Handle key event in error popup
+    #[allow(clippy::unused_self)]
+    fn handle_key_error_popup(&self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Enter | KeyCode::Esc => Some(AppAction::DismissError),
+            _ => None,
         }
     }
 
@@ -385,10 +414,13 @@ impl TuiApp {
     }
 
     /// Dispatch action
+    #[allow(clippy::too_many_lines)]
     pub async fn dispatch(&mut self, action: AppAction) -> Result<(), SessionError> {
         match action {
             AppAction::TerminateCurrentSession => {
-                self.terminate_current_session().await?;
+                if let Err(e) = self.terminate_current_session().await {
+                    self.show_error(e.to_string());
+                }
             }
             AppAction::SwitchSession(idx) => {
                 self.switch_session(idx);
@@ -450,20 +482,26 @@ impl TuiApp {
 
             // New workspace popup actions
             AppAction::CreateSessionWithBranch(branch) => {
-                self.create_session_with_branch(Some(branch)).await?;
-                self.popup_state.clear_input();
-                self.state = AppState::Normal;
+                match self.create_session_with_branch(Some(branch)).await {
+                    Ok(()) => {
+                        self.popup_state.clear_input();
+                        self.state = AppState::Normal;
+                    }
+                    Err(e) => self.show_error(e.to_string()),
+                }
             }
-            AppAction::AdoptWorktree { path } => {
-                self.adopt_worktree(&path).await?;
-                self.state = AppState::Normal;
-            }
-            AppAction::DeleteWorktree { path } => {
-                self.delete_worktree(&path).await?;
-                self.refresh_worktrees().await;
-            }
+            AppAction::AdoptWorktree { path } => match self.adopt_worktree(&path).await {
+                Ok(()) => self.state = AppState::Normal,
+                Err(e) => self.show_error(e.to_string()),
+            },
+            AppAction::DeleteWorktree { path } => match self.delete_worktree(&path).await {
+                Ok(()) => self.refresh_worktrees().await,
+                Err(e) => self.show_error(e.to_string()),
+            },
             AppAction::PullWorktree { path } => {
-                self.pull_worktree(&path).await?;
+                if let Err(e) = self.pull_worktree(&path).await {
+                    self.show_error(e.to_string());
+                }
             }
             AppAction::InputChar(c) => {
                 self.popup_state.input_char(c);
@@ -483,8 +521,25 @@ impl TuiApp {
             AppAction::PrevPopupSection => {
                 self.popup_state.prev_section();
             }
+            AppAction::DismissError => {
+                if let AppState::ErrorPopup { previous, .. } = self.state {
+                    self.state = match previous {
+                        PreviousState::Normal => AppState::Normal,
+                        PreviousState::WorkspacePopup => AppState::WorkspacePopup,
+                    };
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Transition to error popup state
+    fn show_error(&mut self, message: String) {
+        let previous = match self.state {
+            AppState::WorkspacePopup => PreviousState::WorkspacePopup,
+            _ => PreviousState::Normal,
+        };
+        self.state = AppState::ErrorPopup { message, previous };
     }
 
     /// Create session with optional branch name
@@ -847,6 +902,11 @@ impl TuiApp {
                 }
                 frame.render_widget(popup, popup_area);
             }
+            AppState::ErrorPopup { ref message, .. } => {
+                let popup_area = centered_rect(50, 30, area);
+                let popup = ErrorPopup::new(message);
+                frame.render_widget(popup, popup_area);
+            }
             AppState::Normal => {}
         }
     }
@@ -906,7 +966,7 @@ mod tests {
     #[test]
     fn test_initial_state_normal() {
         let (app, _rx) = create_test_app();
-        assert_eq!(app.state(), AppState::Normal);
+        assert_eq!(app.state(), &AppState::Normal);
     }
 
     #[test]
@@ -1992,5 +2052,107 @@ mod tests {
         let key = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
         let action = app.handle_key(key);
         assert_eq!(action, None);
+    }
+
+    // === Error popup tests ===
+
+    #[test]
+    fn test_error_popup_esc_dismisses() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ErrorPopup {
+            message: "test error".to_string(),
+            previous: PreviousState::Normal,
+        };
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::DismissError));
+    }
+
+    #[test]
+    fn test_error_popup_enter_dismisses() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ErrorPopup {
+            message: "test error".to_string(),
+            previous: PreviousState::Normal,
+        };
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::DismissError));
+    }
+
+    #[test]
+    fn test_error_popup_unhandled_key() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ErrorPopup {
+            message: "test error".to_string(),
+            previous: PreviousState::Normal,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_dismiss_error_to_normal() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ErrorPopup {
+            message: "test error".to_string(),
+            previous: PreviousState::Normal,
+        };
+
+        app.dispatch(AppAction::DismissError).await.unwrap();
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_dismiss_error_to_workspace_popup() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ErrorPopup {
+            message: "test error".to_string(),
+            previous: PreviousState::WorkspacePopup,
+        };
+
+        app.dispatch(AppAction::DismissError).await.unwrap();
+        assert_eq!(app.state, AppState::WorkspacePopup);
+    }
+
+    #[test]
+    fn test_show_error_from_normal() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::Normal;
+
+        app.show_error("test error".to_string());
+
+        assert!(matches!(
+            app.state,
+            AppState::ErrorPopup {
+                previous: PreviousState::Normal,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_show_error_from_workspace_popup() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        app.show_error("test error".to_string());
+
+        assert!(matches!(
+            app.state,
+            AppState::ErrorPopup {
+                previous: PreviousState::WorkspacePopup,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_previous_state_default() {
+        assert_eq!(PreviousState::default(), PreviousState::Normal);
     }
 }
