@@ -297,8 +297,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             match wt.create_worktree(&id.to_string(), branch_name.as_deref()) {
                 Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
                 Err(e) => {
-                    tracing::warn!("Failed to create worktree: {e}, using current_dir");
-                    (std::env::current_dir().ok(), None, None)
+                    return Err(SessionError::Worktree(e));
                 }
             }
         } else {

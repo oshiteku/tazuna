@@ -337,6 +337,81 @@ impl Widget for ConfirmQuitPopup {
     }
 }
 
+/// Error popup widget
+pub struct ErrorPopup<'a> {
+    /// Error message to display
+    message: &'a str,
+}
+
+impl<'a> ErrorPopup<'a> {
+    /// Create new error popup
+    #[must_use]
+    pub fn new(message: &'a str) -> Self {
+        Self { message }
+    }
+}
+
+impl Widget for ErrorPopup<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        Clear.render(area, buf);
+
+        let block = Block::default()
+            .title(" Error ")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Red));
+
+        let inner = block.inner(area);
+        block.render(area, buf);
+
+        if inner.height > 0 && inner.width > 2 {
+            // Wrap message to fit within popup
+            let max_width = inner.width.saturating_sub(2) as usize;
+            let max_lines = inner.height.saturating_sub(2) as usize;
+
+            // Simple character-based line wrapping
+            let mut lines: Vec<String> = Vec::new();
+            let mut current_line = String::new();
+            let mut char_count = 0;
+
+            for ch in self.message.chars() {
+                if char_count >= max_width {
+                    lines.push(current_line);
+                    current_line = String::new();
+                    char_count = 0;
+                    if lines.len() >= max_lines {
+                        break;
+                    }
+                }
+                current_line.push(ch);
+                char_count += 1;
+            }
+            if !current_line.is_empty() && lines.len() < max_lines {
+                lines.push(current_line);
+            }
+
+            // Render message lines
+            #[allow(clippy::cast_possible_truncation)]
+            for (i, line_text) in lines.iter().enumerate() {
+                let line = Line::from(Span::styled(
+                    line_text.as_str(),
+                    Style::default().fg(Color::White),
+                ));
+                buf.set_line(inner.x + 1, inner.y + i as u16, &line, max_width as u16);
+            }
+
+            // Render hint at bottom
+            if inner.height > 2 {
+                let hint = Line::from(Span::styled(
+                    "[Enter/Esc] OK",
+                    Style::default().fg(Color::Gray),
+                ));
+                let hint_y = inner.y + inner.height.saturating_sub(1);
+                buf.set_line(inner.x + 1, hint_y, &hint, inner.width.saturating_sub(2));
+            }
+        }
+    }
+}
+
 /// Combined workspace popup widget (sessions + worktrees + branch input)
 pub struct WorkspacePopup<'a> {
     /// Active sessions
@@ -949,5 +1024,52 @@ mod tests {
         let output = buffer_to_string(&buf);
         assert!(output.contains("[Y]es"));
         assert!(output.contains("[N]o"));
+    }
+
+    // === ErrorPopup tests ===
+
+    #[test]
+    fn error_popup_new() {
+        let popup = ErrorPopup::new("test error");
+        assert_eq!(popup.message, "test error");
+    }
+
+    #[test]
+    fn error_popup_renders_message() {
+        let popup = ErrorPopup::new("Something went wrong");
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Error"));
+        assert!(output.contains("Something went wrong"));
+        assert!(output.contains("[Enter/Esc] OK"));
+    }
+
+    #[test]
+    fn error_popup_renders_small_area() {
+        let popup = ErrorPopup::new("test");
+        let area = Rect::new(0, 0, 20, 5);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Error"));
+    }
+
+    #[test]
+    fn error_popup_renders_long_message() {
+        let long_msg = "This is a very long error message that should be wrapped to fit within the popup boundaries";
+        let popup = ErrorPopup::new(long_msg);
+        let area = Rect::new(0, 0, 30, 10);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Error"));
     }
 }
