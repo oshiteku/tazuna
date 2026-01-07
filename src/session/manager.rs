@@ -1454,4 +1454,157 @@ mod tests {
         let result = response_rx.await.expect("response failed");
         assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
     }
+
+    #[tokio::test]
+    async fn list_worktrees_with_manager() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        // Pre-create worktrees
+        wt.create_worktree("session1", Some("branch1"))
+            .expect("create worktree");
+        wt.create_worktree("session2", Some("branch2"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::ListWorktrees { response_tx })
+            .await
+            .expect("send failed");
+
+        let worktrees = response_rx.await.expect("response failed");
+        assert_eq!(worktrees.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn list_worktrees_no_manager() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::ListWorktrees { response_tx })
+            .await
+            .expect("send failed");
+
+        let worktrees = response_rx.await.expect("response failed");
+        assert!(worktrees.is_empty());
+    }
+
+    #[tokio::test]
+    async fn terminate_with_auto_cleanup() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        // Enable auto_cleanup
+        let manager = SessionManager::new(
+            10,
+            pty,
+            Some(wt),
+            true, // auto_cleanup = true
+            PullStrategy::default(),
+            event_tx,
+        );
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session (this will create a worktree)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: Some("test-branch".to_string()),
+                rows: 24,
+                cols: 80,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Terminate (should auto-cleanup worktree)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Terminate { id, response_tx })
+            .await
+            .expect("send failed");
+        assert!(response_rx.await.expect("response failed").is_ok());
+
+        // List sessions (should be empty after terminate)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::List { response_tx })
+            .await
+            .expect("send failed");
+        let sessions = response_rx.await.expect("response failed");
+        assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_with_worktree_manager() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session with branch name
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: Some("feature/test".to_string()),
+                rows: 24,
+                cols: 80,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+
+        // Check for created event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if matches!(event, SessionEvent::Created { .. }) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(true)));
+    }
+
+    #[test]
+    fn session_count() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let pty = MockPty::new();
+        let manager: TestManager = create_test_manager(pty, event_tx);
+        assert_eq!(manager.session_count(), 0);
+    }
 }
