@@ -501,16 +501,14 @@ impl TuiApp {
                 Err(e) => self.show_error(e.to_string()),
             },
             AppAction::DeleteWorktree { path } => {
-                self.popup_state.loading =
-                    WorktreeLoadingState::Deleting { path: path.clone() };
+                self.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::DeleteWorktreeAsync { path })
                     .await;
             }
             AppAction::PullWorktree { path } => {
-                self.popup_state.loading =
-                    WorktreeLoadingState::Pulling { path: path.clone() };
+                self.popup_state.loading = WorktreeLoadingState::Pulling { path: path.clone() };
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::PullWorktreeAsync { path })

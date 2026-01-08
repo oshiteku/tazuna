@@ -378,9 +378,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
     }
 
     fn handle_delete_worktree_async(&self, path: &Path) {
-        let result = self
-            .handle_delete_worktree(path)
-            .map_err(|e| e.to_string());
+        let result = self.handle_delete_worktree(path).map_err(|e| e.to_string());
         let _ = self.event_tx.try_send(SessionEvent::WorktreeDeleted {
             path: path.to_path_buf(),
             result,
