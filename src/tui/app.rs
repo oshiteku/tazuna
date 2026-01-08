@@ -501,26 +501,20 @@ impl TuiApp {
                 Err(e) => self.show_error(e.to_string()),
             },
             AppAction::DeleteWorktree { path } => {
-                self.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
-                match self.delete_worktree(&path).await {
-                    Ok(()) => self.refresh_worktrees().await,
-                    Err(e) => {
-                        self.popup_state.loading = WorktreeLoadingState::Idle;
-                        self.show_error(e.to_string());
-                    }
-                }
+                self.popup_state.loading =
+                    WorktreeLoadingState::Deleting { path: path.clone() };
+                let _ = self
+                    .cmd_tx
+                    .send(SessionCommand::DeleteWorktreeAsync { path })
+                    .await;
             }
             AppAction::PullWorktree { path } => {
-                self.popup_state.loading = WorktreeLoadingState::Pulling { path: path.clone() };
-                match self.pull_worktree(&path).await {
-                    Ok(()) => {
-                        self.popup_state.loading = WorktreeLoadingState::Idle;
-                    }
-                    Err(e) => {
-                        self.popup_state.loading = WorktreeLoadingState::Idle;
-                        self.show_error(e.to_string());
-                    }
-                }
+                self.popup_state.loading =
+                    WorktreeLoadingState::Pulling { path: path.clone() };
+                let _ = self
+                    .cmd_tx
+                    .send(SessionCommand::PullWorktreeAsync { path })
+                    .await;
             }
             AppAction::InputChar(c) => {
                 self.popup_state.input_char(c);
@@ -642,50 +636,6 @@ impl TuiApp {
                 .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path, info.status))
                 .collect();
         }
-    }
-
-    /// Delete worktree by path
-    async fn delete_worktree(&self, path: &Path) -> Result<(), SessionError> {
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        self.cmd_tx
-            .send(SessionCommand::DeleteWorktree {
-                path: path.to_path_buf(),
-                response_tx,
-            })
-            .await
-            .map_err(|_| {
-                SessionError::SpawnFailed(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "Failed to send delete worktree command",
-                ))
-            })?;
-
-        if let Ok(result) = response_rx.await {
-            result?;
-        }
-        Ok(())
-    }
-
-    /// Git pull on worktree by path
-    async fn pull_worktree(&self, path: &Path) -> Result<(), SessionError> {
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        self.cmd_tx
-            .send(SessionCommand::PullWorktree {
-                path: path.to_path_buf(),
-                response_tx,
-            })
-            .await
-            .map_err(|_| {
-                SessionError::SpawnFailed(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "Failed to send pull worktree command",
-                ))
-            })?;
-
-        if let Ok(result) = response_rx.await {
-            result?;
-        }
-        Ok(())
     }
 
     async fn terminate_current_session(&mut self) -> Result<(), SessionError> {
@@ -861,6 +811,25 @@ impl TuiApp {
                 {
                     self.popup_state.worktree_list.select(Some(0));
                 }
+            }
+            SessionEvent::WorktreeDeleted { path: _, result } => {
+                self.popup_state.loading = WorktreeLoadingState::Idle;
+                match result {
+                    Ok(()) => {
+                        // Trigger async refresh to update worktree list
+                        self.popup_state.loading = WorktreeLoadingState::Fetching;
+                        let _ = self.cmd_tx.try_send(SessionCommand::RefreshWorktreesAsync);
+                    }
+                    Err(e) => {
+                        self.show_error(e);
+                    }
+                }
+            }
+            SessionEvent::WorktreePulled { path: _, result } => {
+                if let Err(e) = result {
+                    self.show_error(e);
+                }
+                self.popup_state.loading = WorktreeLoadingState::Idle;
             }
         }
     }
