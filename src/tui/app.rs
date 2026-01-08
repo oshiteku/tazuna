@@ -436,11 +436,14 @@ impl TuiApp {
                 // Reset popup state and initialize selections
                 self.popup_state = WorkspacePopupState::new();
                 self.popup_state.session_list.select(Some(self.active_idx));
-                // Set loading state for auto fetch
+                // Set loading state for async fetch
                 self.popup_state.loading = WorktreeLoadingState::Fetching;
-                // Refresh worktrees with auto fetch
-                self.refresh_worktrees_with_fetch().await;
-                self.popup_state.loading = WorktreeLoadingState::Idle;
+                // Fire-and-forget: async refresh via SessionManager
+                let _ = self
+                    .cmd_tx
+                    .send(SessionCommand::RefreshWorktreesAsync)
+                    .await;
+                // Use cached worktrees initially
                 if !self.worktrees.is_empty() {
                     self.popup_state.worktree_list.select(Some(0));
                 }
@@ -626,74 +629,6 @@ impl TuiApp {
                 .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path, info.status))
                 .collect();
         }
-    }
-
-    /// Refresh worktrees with git fetch and status update
-    ///
-    /// 1. List all worktrees
-    /// 2. Git fetch for each worktree
-    /// 3. Get status for each worktree
-    async fn refresh_worktrees_with_fetch(&mut self) {
-        // First, get list of worktrees
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        if self
-            .cmd_tx
-            .send(SessionCommand::ListWorktrees { response_tx })
-            .await
-            .is_err()
-        {
-            return;
-        }
-
-        let timeout = tokio::time::timeout(std::time::Duration::from_millis(100), response_rx);
-        let Ok(Ok(worktree_infos)) = timeout.await else {
-            return;
-        };
-
-        // Fetch and get status for each worktree
-        let mut items = Vec::with_capacity(worktree_infos.len());
-        for info in worktree_infos {
-            // Git fetch (ignore errors - remote may not exist)
-            let (fetch_tx, fetch_rx) = tokio::sync::oneshot::channel();
-            let _ = self
-                .cmd_tx
-                .send(SessionCommand::FetchWorktree {
-                    path: info.path.clone(),
-                    response_tx: fetch_tx,
-                })
-                .await;
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), fetch_rx).await;
-
-            // Get status (use existing status on error)
-            let (status_tx, status_rx) = tokio::sync::oneshot::channel();
-            let status = if self
-                .cmd_tx
-                .send(SessionCommand::GetWorktreeStatus {
-                    path: info.path.clone(),
-                    response_tx: status_tx,
-                })
-                .await
-                .is_ok()
-            {
-                tokio::time::timeout(std::time::Duration::from_millis(500), status_rx)
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .and_then(Result::ok)
-                    .unwrap_or(info.status)
-            } else {
-                info.status
-            };
-
-            items.push(WorktreeItem::new(
-                info.session_id,
-                info.branch,
-                info.path,
-                status,
-            ));
-        }
-
-        self.worktrees = items;
     }
 
     /// Delete worktree by path
@@ -900,6 +835,19 @@ impl TuiApp {
             SessionEvent::Error { id, error } => {
                 // Log error (could add notification here)
                 tracing::error!("Session {id} error: {error}");
+            }
+            SessionEvent::WorktreesRefreshed { worktrees } => {
+                self.worktrees = worktrees
+                    .into_iter()
+                    .map(|info| {
+                        WorktreeItem::new(info.session_id, info.branch, info.path, info.status)
+                    })
+                    .collect();
+                self.popup_state.loading = WorktreeLoadingState::Idle;
+                if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none()
+                {
+                    self.popup_state.worktree_list.select(Some(0));
+                }
             }
         }
     }

@@ -111,6 +111,8 @@ pub enum SessionCommand {
         /// Response channel
         response_tx: oneshot::Sender<Result<crate::worktree::GitWorktreeStatus, SessionError>>,
     },
+    /// Refresh worktrees asynchronously (fetch + status)
+    RefreshWorktreesAsync,
 }
 
 /// Events emitted by `SessionManager`
@@ -150,6 +152,11 @@ pub enum SessionEvent {
         id: SessionId,
         /// Error message
         error: String,
+    },
+    /// Worktrees refreshed (async fetch completed)
+    WorktreesRefreshed {
+        /// Updated worktree list
+        worktrees: Vec<crate::worktree::WorktreeInfo>,
     },
 }
 
@@ -260,6 +267,9 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                     let result = self.handle_get_worktree_status(&path);
                     let _ = response_tx.send(result);
                 }
+                SessionCommand::RefreshWorktreesAsync => {
+                    self.handle_refresh_worktrees_async();
+                }
             }
         }
     }
@@ -307,6 +317,34 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             .as_ref()
             .ok_or(SessionError::WorktreeNotConfigured)?;
         wt.get_status(path).map_err(SessionError::Worktree)
+    }
+
+    /// Refresh worktrees async: fetch once, then update status
+    fn handle_refresh_worktrees_async(&self) {
+        let worktrees = self.handle_list_worktrees();
+
+        // Fetch ONCE (all worktrees share same .git)
+        if let (Some(wt), Some(first)) = (self.worktree.as_ref(), worktrees.first()) {
+            let _ = wt.git_fetch(&first.path);
+        }
+
+        // Get updated status for each worktree
+        let updated: Vec<_> = worktrees
+            .into_iter()
+            .map(|mut info| {
+                if let Some(ref wt) = self.worktree
+                    && let Ok(status) = wt.get_status(&info.path)
+                {
+                    info.status = status;
+                }
+                info
+            })
+            .collect();
+
+        // Emit event (non-blocking)
+        let _ = self
+            .event_tx
+            .try_send(SessionEvent::WorktreesRefreshed { worktrees: updated });
     }
 
     async fn handle_create(
