@@ -436,17 +436,17 @@ impl TuiApp {
                 // Reset popup state and initialize selections
                 self.popup_state = WorkspacePopupState::new();
                 self.popup_state.session_list.select(Some(self.active_idx));
-                // Set loading state for async fetch
+                // Sync list for instant display
+                self.refresh_worktrees().await;
+                if !self.worktrees.is_empty() {
+                    self.popup_state.worktree_list.select(Some(0));
+                }
+                // Async fetch + status update (background)
                 self.popup_state.loading = WorktreeLoadingState::Fetching;
-                // Fire-and-forget: async refresh via SessionManager
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::RefreshWorktreesAsync)
                     .await;
-                // Use cached worktrees initially
-                if !self.worktrees.is_empty() {
-                    self.popup_state.worktree_list.select(Some(0));
-                }
             }
             AppAction::HidePopup => {
                 self.state = AppState::Normal;
