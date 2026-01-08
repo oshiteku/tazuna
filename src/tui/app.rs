@@ -812,13 +812,22 @@ impl TuiApp {
                     self.popup_state.worktree_list.select(Some(0));
                 }
             }
-            SessionEvent::WorktreeDeleted { path: _, result } => {
+            SessionEvent::WorktreeDeleted { path, result } => {
                 self.popup_state.loading = WorktreeLoadingState::Idle;
                 match result {
                     Ok(()) => {
-                        // Trigger async refresh to update worktree list
-                        self.popup_state.loading = WorktreeLoadingState::Fetching;
-                        let _ = self.cmd_tx.try_send(SessionCommand::RefreshWorktreesAsync);
+                        // Remove deleted worktree from list locally
+                        self.worktrees.retain(|w| w.path != path);
+                        // Adjust selection if needed
+                        if let Some(selected) = self.popup_state.worktree_list.selected() {
+                            if selected >= self.worktrees.len() && !self.worktrees.is_empty() {
+                                self.popup_state
+                                    .worktree_list
+                                    .select(Some(self.worktrees.len() - 1));
+                            } else if self.worktrees.is_empty() {
+                                self.popup_state.worktree_list.select(None);
+                            }
+                        }
                     }
                     Err(e) => {
                         self.show_error(e);
