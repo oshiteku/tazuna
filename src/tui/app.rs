@@ -500,13 +500,26 @@ impl TuiApp {
                 Ok(()) => self.state = AppState::Normal,
                 Err(e) => self.show_error(e.to_string()),
             },
-            AppAction::DeleteWorktree { path } => match self.delete_worktree(&path).await {
-                Ok(()) => self.refresh_worktrees().await,
-                Err(e) => self.show_error(e.to_string()),
-            },
+            AppAction::DeleteWorktree { path } => {
+                self.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+                match self.delete_worktree(&path).await {
+                    Ok(()) => self.refresh_worktrees().await,
+                    Err(e) => {
+                        self.popup_state.loading = WorktreeLoadingState::Idle;
+                        self.show_error(e.to_string());
+                    }
+                }
+            }
             AppAction::PullWorktree { path } => {
-                if let Err(e) = self.pull_worktree(&path).await {
-                    self.show_error(e.to_string());
+                self.popup_state.loading = WorktreeLoadingState::Pulling { path: path.clone() };
+                match self.pull_worktree(&path).await {
+                    Ok(()) => {
+                        self.popup_state.loading = WorktreeLoadingState::Idle;
+                    }
+                    Err(e) => {
+                        self.popup_state.loading = WorktreeLoadingState::Idle;
+                        self.show_error(e.to_string());
+                    }
                 }
             }
             AppAction::InputChar(c) => {
