@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::config::{PullStrategy, WorktreeConfig};
 use crate::error::WorktreeError;
 
-use super::{WorktreeInfo, WorktreeManager};
+use super::{GitWorktreeStatus, WorktreeInfo, WorktreeManager};
 
 /// Expand tilde in path string
 fn expand_tilde(path: &str) -> PathBuf {
@@ -123,6 +123,21 @@ impl NativeWorktreeManager {
 
 /// Characters invalid for session IDs (git-invalid + space)
 const INVALID_SESSION_CHARS: &[char] = &['~', '^', ':', '?', '*', '[', ']', ' '];
+
+/// Parse git status --porcelain output to determine if repo is dirty
+fn parse_git_status_dirty(output: &str) -> bool {
+    !output.trim().is_empty()
+}
+
+/// Parse git rev-parse --abbrev-ref HEAD output to detect detached HEAD
+fn parse_git_detached(output: &str) -> bool {
+    output.trim() == "HEAD"
+}
+
+/// Parse git rev-list --count output to u32
+fn parse_rev_list_count(output: &str) -> u32 {
+    output.trim().parse().unwrap_or(0)
+}
 
 /// Validate session ID for safe use in paths and git branches
 ///
@@ -242,11 +257,16 @@ impl WorktreeManager for NativeWorktreeManager {
 
         let push_worktree =
             |worktrees: &mut Vec<WorktreeInfo>, path: PathBuf, branch: Option<String>| {
+                let detached = branch.is_none();
                 worktrees.push(WorktreeInfo {
                     session_id: Uuid::new_v4().to_string(),
                     path,
                     // Use "HEAD" for detached HEAD state
                     branch: branch.unwrap_or_else(|| "HEAD".to_string()),
+                    status: GitWorktreeStatus {
+                        detached,
+                        ..Default::default()
+                    },
                 });
             };
 
@@ -354,6 +374,90 @@ impl WorktreeManager for NativeWorktreeManager {
         }
 
         let output = Command::new("git").current_dir(path).args(&args).output()?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(WorktreeError::GitFailed(stderr.trim().to_string()));
+        }
+
+        Ok(())
+    }
+
+    fn get_status(&self, path: &Path) -> Result<GitWorktreeStatus, WorktreeError> {
+        if !path.exists() {
+            return Err(WorktreeError::WorktreePathNotFound {
+                path: path.to_path_buf(),
+            });
+        }
+
+        // 1. Check dirty status: git status --porcelain
+        let status_output = Command::new("git")
+            .current_dir(path)
+            .args(["status", "--porcelain"])
+            .output()?;
+
+        let dirty = if status_output.status.success() {
+            parse_git_status_dirty(&String::from_utf8_lossy(&status_output.stdout))
+        } else {
+            false
+        };
+
+        // 2. Check detached HEAD: git rev-parse --abbrev-ref HEAD
+        let head_output = Command::new("git")
+            .current_dir(path)
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()?;
+
+        let detached = if head_output.status.success() {
+            parse_git_detached(&String::from_utf8_lossy(&head_output.stdout))
+        } else {
+            false
+        };
+
+        // 3. Check ahead/behind: git rev-list --count HEAD..@{u} and @{u}..HEAD
+        //    These will fail if no upstream is configured
+        let behind_output = Command::new("git")
+            .current_dir(path)
+            .args(["rev-list", "--count", "HEAD..@{u}"])
+            .output()?;
+
+        let ahead_output = Command::new("git")
+            .current_dir(path)
+            .args(["rev-list", "--count", "@{u}..HEAD"])
+            .output()?;
+
+        let (ahead, behind, no_upstream) =
+            if behind_output.status.success() && ahead_output.status.success() {
+                (
+                    parse_rev_list_count(&String::from_utf8_lossy(&ahead_output.stdout)),
+                    parse_rev_list_count(&String::from_utf8_lossy(&behind_output.stdout)),
+                    false,
+                )
+            } else {
+                // No upstream configured
+                (0, 0, true)
+            };
+
+        Ok(GitWorktreeStatus {
+            dirty,
+            ahead,
+            behind,
+            detached,
+            no_upstream,
+        })
+    }
+
+    fn git_fetch(&self, path: &Path) -> Result<(), WorktreeError> {
+        if !path.exists() {
+            return Err(WorktreeError::WorktreePathNotFound {
+                path: path.to_path_buf(),
+            });
+        }
+
+        let output = Command::new("git")
+            .current_dir(path)
+            .args(["fetch", "--quiet"])
+            .output()?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -810,5 +914,138 @@ mod tests {
         // Same for rebase
         let result = manager.git_pull_path(&path, PullStrategy::Rebase);
         assert!(matches!(result, Err(WorktreeError::GitFailed(_))));
+    }
+
+    // === Parsing function tests ===
+
+    #[test]
+    fn parse_git_status_dirty_empty() {
+        assert!(!parse_git_status_dirty(""));
+        assert!(!parse_git_status_dirty("   "));
+        assert!(!parse_git_status_dirty("\n"));
+    }
+
+    #[test]
+    fn parse_git_status_dirty_modified() {
+        assert!(parse_git_status_dirty(" M file.rs"));
+        assert!(parse_git_status_dirty("M  file.rs\n"));
+        assert!(parse_git_status_dirty("?? newfile.txt"));
+        assert!(parse_git_status_dirty("A  staged.rs\n M modified.rs"));
+    }
+
+    #[test]
+    fn parse_git_detached_true() {
+        assert!(parse_git_detached("HEAD"));
+        assert!(parse_git_detached("HEAD\n"));
+        assert!(parse_git_detached("  HEAD  "));
+    }
+
+    #[test]
+    fn parse_git_detached_false() {
+        assert!(!parse_git_detached("main"));
+        assert!(!parse_git_detached("feature/branch"));
+        assert!(!parse_git_detached("jinba/session-123"));
+    }
+
+    #[test]
+    fn parse_rev_list_count_valid() {
+        assert_eq!(parse_rev_list_count("0"), 0);
+        assert_eq!(parse_rev_list_count("5"), 5);
+        assert_eq!(parse_rev_list_count("123\n"), 123);
+        assert_eq!(parse_rev_list_count("  42  "), 42);
+    }
+
+    #[test]
+    fn parse_rev_list_count_invalid() {
+        assert_eq!(parse_rev_list_count(""), 0);
+        assert_eq!(parse_rev_list_count("not a number"), 0);
+        assert_eq!(parse_rev_list_count("-1"), 0); // u32 cannot be negative
+    }
+
+    // === get_status tests ===
+
+    #[test]
+    fn get_status_path_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.get_status(Path::new("/nonexistent/path"));
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn get_status_clean_worktree() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let (path, _) = manager.create_worktree("test-session", None).unwrap();
+
+        let status = manager.get_status(&path).unwrap();
+        assert!(!status.dirty);
+        assert!(!status.detached);
+        // No upstream since local-only repo
+        assert!(status.no_upstream);
+        assert_eq!(status.ahead, 0);
+        assert_eq!(status.behind, 0);
+    }
+
+    #[test]
+    fn get_status_dirty_worktree() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let (path, _) = manager.create_worktree("test-session", None).unwrap();
+
+        // Create a modified file
+        std::fs::write(path.join("dirty.txt"), "content").unwrap();
+
+        let status = manager.get_status(&path).unwrap();
+        assert!(status.dirty);
+    }
+
+    #[test]
+    fn get_status_main_repo() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let status = manager.get_status(temp_dir.path()).unwrap();
+        assert!(!status.dirty);
+        assert!(!status.detached);
+    }
+
+    // === git_fetch tests ===
+
+    #[test]
+    fn git_fetch_path_not_found() {
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let result = manager.git_fetch(Path::new("/nonexistent/path"));
+        assert!(matches!(
+            result,
+            Err(WorktreeError::WorktreePathNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn git_fetch_no_remote() {
+        // Local repo without remote - git fetch --quiet succeeds (no-op)
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig::default();
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        let (path, _) = manager.create_worktree("test-session", None).unwrap();
+
+        // git fetch --quiet returns success even without remote (no-op)
+        let result = manager.git_fetch(&path);
+        assert!(result.is_ok());
     }
 }

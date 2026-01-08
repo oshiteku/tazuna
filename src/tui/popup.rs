@@ -11,8 +11,24 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, StatefulWidget, Widget},
 };
+use throbber_widgets_tui::{Throbber, ThrobberState, WhichUse};
 
 use crate::tui::tabs::StatusIndicator;
+use crate::worktree::GitWorktreeStatus;
+
+/// Loading state for async worktree operations
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WorktreeLoadingState {
+    /// No operation in progress
+    #[default]
+    Idle,
+    /// Fetching from remotes
+    Fetching,
+    /// Pulling changes for specific worktree
+    Pulling { path: PathBuf },
+    /// Deleting a worktree
+    Deleting { path: PathBuf },
+}
 
 /// Section focus within combined workspace popup
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,16 +73,70 @@ pub struct WorktreeItem {
     pub branch: String,
     /// Full path to worktree
     pub path: PathBuf,
+    /// Git status (dirty, ahead/behind, etc.)
+    pub status: GitWorktreeStatus,
 }
 
 impl WorktreeItem {
     /// Create new worktree item
     #[must_use]
-    pub fn new(session_id: impl Into<String>, branch: impl Into<String>, path: PathBuf) -> Self {
+    pub fn new(
+        session_id: impl Into<String>,
+        branch: impl Into<String>,
+        path: PathBuf,
+        status: GitWorktreeStatus,
+    ) -> Self {
         Self {
             session_id: session_id.into(),
             branch: branch.into(),
             path,
+            status,
+        }
+    }
+
+    /// Format git status as display string (ohmyzsh/magit style)
+    ///
+    /// Format: `[*↑3↓2]` or `[⊘]` for detached or `[?]` for no upstream
+    fn status_display(&self) -> Option<String> {
+        let s = &self.status;
+
+        if s.detached {
+            return Some("⊘".to_string());
+        }
+
+        if s.no_upstream {
+            return Some("?".to_string());
+        }
+
+        let mut parts = Vec::new();
+        if s.dirty {
+            parts.push("*".to_string());
+        }
+        if s.ahead > 0 {
+            parts.push(format!("↑{}", s.ahead));
+        }
+        if s.behind > 0 {
+            parts.push(format!("↓{}", s.behind));
+        }
+
+        if parts.is_empty() {
+            None // Clean state - no indicator
+        } else {
+            Some(parts.join(""))
+        }
+    }
+
+    /// Get color based on status
+    fn status_color(&self) -> Color {
+        let s = &self.status;
+        if s.dirty {
+            Color::Yellow
+        } else if s.behind > 0 {
+            Color::Red
+        } else if s.ahead > 0 {
+            Color::Cyan
+        } else {
+            Color::Green
         }
     }
 }
@@ -84,6 +154,10 @@ pub struct WorkspacePopupState {
     pub session_list: ListState,
     /// Worktree list selection
     pub worktree_list: ListState,
+    /// Loading state for async operations
+    pub loading: WorktreeLoadingState,
+    /// Spinner animation state
+    pub throbber_state: ThrobberState,
 }
 
 impl WorkspacePopupState {
@@ -150,6 +224,30 @@ impl WorkspacePopupState {
     pub fn clear_input(&mut self) {
         self.input.clear();
         self.cursor = 0;
+    }
+
+    /// Advance spinner animation (call on each frame when loading)
+    pub fn tick_spinner(&mut self) {
+        if self.loading != WorktreeLoadingState::Idle {
+            self.throbber_state.calc_next();
+        }
+    }
+
+    /// Check if loading operation is in progress
+    #[must_use]
+    pub fn is_loading(&self) -> bool {
+        self.loading != WorktreeLoadingState::Idle
+    }
+
+    /// Get loading message for spinner
+    #[must_use]
+    pub fn loading_message(&self) -> &'static str {
+        match &self.loading {
+            WorktreeLoadingState::Idle => "",
+            WorktreeLoadingState::Fetching => "Fetching...",
+            WorktreeLoadingState::Pulling { .. } => "Pulling...",
+            WorktreeLoadingState::Deleting { .. } => "Deleting...",
+        }
     }
 }
 
@@ -529,7 +627,10 @@ impl<'a> WorkspacePopup<'a> {
             .worktrees
             .iter()
             .map(|wt| {
-                let indicator = Span::styled("◆ ", Style::default().fg(Color::Blue));
+                // Status-based indicator color
+                let indicator_color = wt.status_color();
+                let indicator = Span::styled("◆ ", Style::default().fg(indicator_color));
+
                 let session_id = Span::styled(
                     &wt.session_id[..8.min(wt.session_id.len())],
                     Style::default().fg(Color::Yellow),
@@ -538,7 +639,17 @@ impl<'a> WorkspacePopup<'a> {
                     format!(" ({})", wt.branch),
                     Style::default().fg(Color::Gray),
                 );
-                ListItem::new(Line::from(vec![indicator, session_id, branch]))
+
+                // Add status indicator: [*↑3↓2] or [⊘] or [?]
+                let mut spans = vec![indicator, session_id, branch];
+                if let Some(status_str) = wt.status_display() {
+                    spans.push(Span::styled(
+                        format!(" [{status_str}]"),
+                        Style::default().fg(indicator_color),
+                    ));
+                }
+
+                ListItem::new(Line::from(spans))
             })
             .collect();
 
@@ -569,19 +680,41 @@ impl StatefulWidget for WorkspacePopup<'_> {
         // Clear background
         Clear.render(area, buf);
 
-        // Calculate layout: Input(3) | Sessions(40%) | Worktrees(remaining)
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
+        // Calculate layout: Input(3) | Sessions(40%) | Worktrees(remaining) | Spinner(1 if loading)
+        let has_spinner = state.is_loading();
+        let constraints = if has_spinner {
+            vec![
+                Constraint::Length(3),      // Input
+                Constraint::Percentage(40), // Sessions
+                Constraint::Min(4),         // Worktrees
+                Constraint::Length(1),      // Spinner
+            ]
+        } else {
+            vec![
                 Constraint::Length(3),      // Input
                 Constraint::Percentage(40), // Sessions
                 Constraint::Min(5),         // Worktrees
-            ])
+            ]
+        };
+
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
             .split(area);
 
         self.render_input_section(chunks[0], buf);
         self.render_sessions_section(chunks[1], buf, &mut state.session_list);
         self.render_worktrees_section(chunks[2], buf, &mut state.worktree_list);
+
+        // Render spinner if loading
+        if has_spinner {
+            let throbber = Throbber::default()
+                .label(state.loading_message())
+                .style(Style::default().fg(Color::Cyan))
+                .throbber_style(Style::default().fg(Color::Yellow))
+                .use_type(WhichUse::Spin);
+            StatefulWidget::render(throbber, chunks[3], buf, &mut state.throbber_state);
+        }
     }
 }
 
@@ -730,10 +863,84 @@ mod tests {
     // WorktreeItem tests
     #[test]
     fn worktree_item_new() {
-        let item = WorktreeItem::new("abc123", "jinba/abc123", PathBuf::from("/path/to/worktree"));
+        let item = WorktreeItem::new(
+            "abc123",
+            "jinba/abc123",
+            PathBuf::from("/path/to/worktree"),
+            GitWorktreeStatus::default(),
+        );
         assert_eq!(item.session_id, "abc123");
         assert_eq!(item.branch, "jinba/abc123");
         assert_eq!(item.path, PathBuf::from("/path/to/worktree"));
+        assert!(!item.status.dirty);
+    }
+
+    #[test]
+    fn worktree_item_status_display_clean() {
+        let item = WorktreeItem::new(
+            "test",
+            "main",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        );
+        assert_eq!(item.status_display(), None);
+    }
+
+    #[test]
+    fn worktree_item_status_display_dirty() {
+        let item = WorktreeItem::new(
+            "test",
+            "main",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                dirty: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_display(), Some("*".to_string()));
+    }
+
+    #[test]
+    fn worktree_item_status_display_ahead_behind() {
+        let item = WorktreeItem::new(
+            "test",
+            "main",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                ahead: 3,
+                behind: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_display(), Some("↑3↓2".to_string()));
+    }
+
+    #[test]
+    fn worktree_item_status_display_detached() {
+        let item = WorktreeItem::new(
+            "test",
+            "HEAD",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                detached: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_display(), Some("⊘".to_string()));
+    }
+
+    #[test]
+    fn worktree_item_status_display_no_upstream() {
+        let item = WorktreeItem::new(
+            "test",
+            "main",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                no_upstream: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_display(), Some("?".to_string()));
     }
 
     // WorkspacePopupState tests
@@ -899,11 +1106,20 @@ mod tests {
                 "abc12345-1234-5678-9abc-def012345678",
                 "jinba/abc123",
                 PathBuf::from("/path"),
+                GitWorktreeStatus {
+                    dirty: true,
+                    ..Default::default()
+                },
             ),
             WorktreeItem::new(
                 "def67890-1234-5678-9abc-def012345678",
                 "feature/test",
                 PathBuf::from("/path2"),
+                GitWorktreeStatus {
+                    ahead: 2,
+                    behind: 1,
+                    ..Default::default()
+                },
             ),
         ];
         let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
@@ -919,6 +1135,9 @@ mod tests {
         assert!(output.contains("def67890"));
         assert!(output.contains("jinba/abc123"));
         assert!(output.contains("feature/test"));
+        // Status indicators
+        assert!(output.contains("[*]")); // dirty
+        assert!(output.contains("[↑2↓1]")); // ahead/behind
     }
 
     #[test]
@@ -1071,5 +1290,192 @@ mod tests {
 
         let output = buffer_to_string(&buf);
         assert!(output.contains("Error"));
+    }
+
+    // WorktreeLoadingState tests
+    #[test]
+    fn worktree_loading_state_default_is_idle() {
+        assert_eq!(WorktreeLoadingState::default(), WorktreeLoadingState::Idle);
+    }
+
+    #[test]
+    fn workspace_popup_state_is_loading() {
+        let mut state = WorkspacePopupState::new();
+        assert!(!state.is_loading());
+
+        state.loading = WorktreeLoadingState::Fetching;
+        assert!(state.is_loading());
+
+        state.loading = WorktreeLoadingState::Pulling {
+            path: PathBuf::from("/test"),
+        };
+        assert!(state.is_loading());
+
+        state.loading = WorktreeLoadingState::Idle;
+        assert!(!state.is_loading());
+    }
+
+    #[test]
+    fn workspace_popup_state_loading_message() {
+        let mut state = WorkspacePopupState::new();
+        assert_eq!(state.loading_message(), "");
+
+        state.loading = WorktreeLoadingState::Fetching;
+        assert_eq!(state.loading_message(), "Fetching...");
+
+        state.loading = WorktreeLoadingState::Pulling {
+            path: PathBuf::from("/test"),
+        };
+        assert_eq!(state.loading_message(), "Pulling...");
+
+        state.loading = WorktreeLoadingState::Deleting {
+            path: PathBuf::from("/test"),
+        };
+        assert_eq!(state.loading_message(), "Deleting...");
+    }
+
+    #[test]
+    fn workspace_popup_state_tick_spinner_when_loading() {
+        let mut state = WorkspacePopupState::new();
+
+        // When idle, tick should not change state
+        state.tick_spinner();
+
+        // When loading, tick should advance throbber
+        state.loading = WorktreeLoadingState::Fetching;
+        state.tick_spinner();
+        // ThrobberState has internal state that advances
+    }
+
+    // WorktreeItem status_color tests
+    #[test]
+    fn worktree_item_status_color_dirty() {
+        let item = WorktreeItem::new(
+            "id",
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                dirty: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_color(), Color::Yellow);
+    }
+
+    #[test]
+    fn worktree_item_status_color_behind() {
+        let item = WorktreeItem::new(
+            "id",
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                behind: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_color(), Color::Red);
+    }
+
+    #[test]
+    fn worktree_item_status_color_ahead() {
+        let item = WorktreeItem::new(
+            "id",
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus {
+                ahead: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(item.status_color(), Color::Cyan);
+    }
+
+    #[test]
+    fn worktree_item_status_color_clean() {
+        let item = WorktreeItem::new(
+            "id",
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        );
+        assert_eq!(item.status_color(), Color::Green);
+    }
+
+    // WorkspacePopup spinner rendering test
+    #[test]
+    fn workspace_popup_renders_with_spinner_when_loading() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let area = Rect::new(0, 0, 60, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::Fetching;
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Fetching"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_pulling_spinner() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let area = Rect::new(0, 0, 60, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::Pulling {
+            path: PathBuf::from("/test"),
+        };
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Pulling"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_deleting_spinner() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let area = Rect::new(0, 0, 60, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::Deleting {
+            path: PathBuf::from("/test"),
+        };
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Deleting"));
+    }
+
+    #[test]
+    fn worktree_loading_state_eq() {
+        assert_eq!(WorktreeLoadingState::Idle, WorktreeLoadingState::Idle);
+        assert_eq!(
+            WorktreeLoadingState::Fetching,
+            WorktreeLoadingState::Fetching
+        );
+        assert_eq!(
+            WorktreeLoadingState::Pulling {
+                path: PathBuf::from("/a")
+            },
+            WorktreeLoadingState::Pulling {
+                path: PathBuf::from("/a")
+            }
+        );
+        assert_eq!(
+            WorktreeLoadingState::Deleting {
+                path: PathBuf::from("/b")
+            },
+            WorktreeLoadingState::Deleting {
+                path: PathBuf::from("/b")
+            }
+        );
     }
 }
