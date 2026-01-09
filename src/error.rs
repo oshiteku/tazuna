@@ -44,11 +44,11 @@ pub enum SessionError {
         id: String,
     },
 
-    /// Worktree not found for session
-    #[error("worktree not found for session: {session_id}")]
+    /// Worktree not found at path
+    #[error("worktree not found at: {}", path.display())]
     WorktreeNotFound {
-        /// Session ID without worktree
-        session_id: String,
+        /// Path that was not found
+        path: PathBuf,
     },
 
     /// Worktree manager not configured
@@ -106,23 +106,16 @@ pub enum WorktreeError {
     #[error("branch already exists: {0}")]
     BranchExists(String),
 
-    /// Worktree already exists for session
-    #[error("worktree already exists: {session_id}")]
+    /// Worktree already exists at path
+    #[error("worktree already exists at: {}", path.display())]
     WorktreeExists {
-        /// Session ID with existing worktree
-        session_id: String,
+        /// Path where worktree exists
+        path: PathBuf,
     },
 
-    /// Worktree not found for session
-    #[error("worktree not found: {session_id}")]
+    /// Worktree not found at path
+    #[error("worktree not found at: {}", path.display())]
     WorktreeNotFound {
-        /// Session ID without worktree
-        session_id: String,
-    },
-
-    /// Worktree path not found
-    #[error("worktree path not found: {}", path.display())]
-    WorktreePathNotFound {
         /// Path that was not found
         path: PathBuf,
     },
@@ -130,10 +123,6 @@ pub enum WorktreeError {
     /// IO error
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
-
-    /// Invalid session ID
-    #[error("invalid session ID: {0}")]
-    InvalidSessionId(String),
 }
 
 /// Hooks-related errors
@@ -217,27 +206,18 @@ mod tests {
     #[test]
     fn worktree_error_worktree_exists_display() {
         let err = WorktreeError::WorktreeExists {
-            session_id: "session-123".to_string(),
+            path: PathBuf::from("/some/worktree"),
         };
         assert!(err.to_string().contains("worktree already exists"));
-        assert!(err.to_string().contains("session-123"));
+        assert!(err.to_string().contains("/some/worktree"));
     }
 
     #[test]
     fn worktree_error_worktree_not_found_display() {
         let err = WorktreeError::WorktreeNotFound {
-            session_id: "session-456".to_string(),
-        };
-        assert!(err.to_string().contains("worktree not found"));
-        assert!(err.to_string().contains("session-456"));
-    }
-
-    #[test]
-    fn worktree_error_worktree_path_not_found_display() {
-        let err = WorktreeError::WorktreePathNotFound {
             path: PathBuf::from("/some/path"),
         };
-        assert!(err.to_string().contains("worktree path not found"));
+        assert!(err.to_string().contains("worktree not found"));
         assert!(err.to_string().contains("/some/path"));
     }
 
@@ -246,13 +226,6 @@ mod tests {
         let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
         let err = WorktreeError::Io(io_err);
         assert!(err.to_string().contains("IO error"));
-    }
-
-    #[test]
-    fn worktree_error_invalid_session_id_display() {
-        let err = WorktreeError::InvalidSessionId("../bad".to_string());
-        assert!(err.to_string().contains("invalid session ID"));
-        assert!(err.to_string().contains("../bad"));
     }
 
     #[test]
@@ -282,10 +255,10 @@ mod tests {
     #[test]
     fn session_error_worktree_not_found_display() {
         let err = SessionError::WorktreeNotFound {
-            session_id: "session-456".to_string(),
+            path: PathBuf::from("/some/path"),
         };
         assert!(err.to_string().contains("worktree not found"));
-        assert!(err.to_string().contains("session-456"));
+        assert!(err.to_string().contains("/some/path"));
     }
 
     #[test]
@@ -297,7 +270,7 @@ mod tests {
     #[test]
     fn session_error_worktree_display() {
         let wt_err = WorktreeError::WorktreeNotFound {
-            session_id: "test-session".to_string(),
+            path: PathBuf::from("/test/path"),
         };
         let err = SessionError::Worktree(wt_err);
         assert!(err.to_string().contains("worktree operation failed"));
