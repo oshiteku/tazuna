@@ -876,11 +876,7 @@ mod tests {
 
     #[test]
     fn worktree_item_status_display_clean() {
-        let item = WorktreeItem::new(
-            "main",
-            PathBuf::from("/path"),
-            GitWorktreeStatus::default(),
-        );
+        let item = WorktreeItem::new("main", PathBuf::from("/path"), GitWorktreeStatus::default());
         assert_eq!(item.status_display(), None);
     }
 

@@ -156,10 +156,8 @@ pub mod mock {
                 return Err(WorktreeError::WorktreeExists { path });
             }
 
-            let branch = branch_name.map_or_else(
-                || format!("{}{}", self.branch_prefix, dir_id),
-                String::from,
-            );
+            let branch = branch_name
+                .map_or_else(|| format!("{}{}", self.branch_prefix, dir_id), String::from);
 
             worktrees.insert(
                 path.clone(),
@@ -308,9 +306,7 @@ mod tests {
     #[test]
     fn mock_create_worktree_with_custom_branch() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, branch) = manager
-            .create_worktree(Some("feature/custom"))
-            .unwrap();
+        let (path, branch) = manager.create_worktree(Some("feature/custom")).unwrap();
         assert!(path.starts_with("/tmp/jinba/worktrees/repo/"));
         assert_eq!(branch, "feature/custom");
 

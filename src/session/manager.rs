@@ -1459,8 +1459,10 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create worktrees
-        wt.create_worktree(Some("branch1")).expect("create worktree");
-        wt.create_worktree(Some("branch2")).expect("create worktree");
+        wt.create_worktree(Some("branch1"))
+            .expect("create worktree");
+        wt.create_worktree(Some("branch2"))
+            .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 
         tokio::spawn(manager.run(cmd_rx));
