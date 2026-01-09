@@ -317,8 +317,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             .worktree
             .as_ref()
             .ok_or(SessionError::WorktreeNotConfigured)?;
-        wt.remove_worktree_path(path)
-            .map_err(SessionError::Worktree)
+        wt.remove_worktree(path).map_err(SessionError::Worktree)
     }
 
     fn handle_pull_worktree(&self, path: &Path) -> Result<(), SessionError> {
@@ -326,7 +325,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             .worktree
             .as_ref()
             .ok_or(SessionError::WorktreeNotConfigured)?;
-        wt.git_pull_path(path, self.pull_strategy)
+        wt.git_pull(path, self.pull_strategy)
             .map_err(SessionError::Worktree)
     }
 
@@ -419,7 +418,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             (Some(explicit_cwd), None, None)
         } else if let Some(ref wt) = self.worktree {
             // Create worktree and use its path
-            match wt.create_worktree(&id.to_string(), branch_name.as_deref()) {
+            match wt.create_worktree(branch_name.as_deref()) {
                 Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
                 Err(e) => {
                     return Err(SessionError::Worktree(e));
@@ -494,7 +493,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         // Validate worktree path exists
         if !worktree_path.exists() {
             return Err(SessionError::WorktreeNotFound {
-                session_id: worktree_path.display().to_string(),
+                path: worktree_path,
             });
         }
 
@@ -580,7 +579,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         if self.auto_cleanup
             && let Some(ref wt) = self.worktree
             && let Some(ref path) = state.session.worktree_path
-            && let Err(e) = wt.remove_worktree_path(path)
+            && let Err(e) = wt.remove_worktree(path)
         {
             tracing::warn!("Failed to remove worktree: {e}");
         }
@@ -1310,9 +1309,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
-        let session_id = "test-session-id";
         let (worktree_path, _branch) = wt
-            .create_worktree(session_id, Some("test-branch"))
+            .create_worktree(Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 
@@ -1386,9 +1384,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
-        let session_id = "test-session-id";
         let (worktree_path, _branch) = wt
-            .create_worktree(session_id, Some("test-branch"))
+            .create_worktree(Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 
@@ -1462,9 +1459,9 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create worktrees
-        wt.create_worktree("session1", Some("branch1"))
+        wt.create_worktree(Some("branch1"))
             .expect("create worktree");
-        wt.create_worktree("session2", Some("branch2"))
+        wt.create_worktree(Some("branch2"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 
@@ -1607,9 +1604,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
-        let session_id = "test-session-id";
         let (worktree_path, _branch) = wt
-            .create_worktree(session_id, Some("test-branch"))
+            .create_worktree(Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 
@@ -1683,9 +1679,8 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Pre-create a worktree entry
-        let session_id = "test-session-id";
         let (worktree_path, _branch) = wt
-            .create_worktree(session_id, Some("test-branch"))
+            .create_worktree(Some("test-branch"))
             .expect("create worktree");
         let manager = create_test_manager_with_worktree(pty, wt, event_tx);
 

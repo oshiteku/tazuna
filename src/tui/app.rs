@@ -631,7 +631,7 @@ impl TuiApp {
             // Convert WorktreeInfo to WorktreeItem
             self.worktrees = worktree_infos
                 .into_iter()
-                .map(|info| WorktreeItem::new(info.session_id, info.branch, info.path, info.status))
+                .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
                 .collect();
         }
     }
@@ -800,9 +800,7 @@ impl TuiApp {
             SessionEvent::WorktreesRefreshed { worktrees } => {
                 self.worktrees = worktrees
                     .into_iter()
-                    .map(|info| {
-                        WorktreeItem::new(info.session_id, info.branch, info.path, info.status)
-                    })
+                    .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
                     .collect();
                 self.popup_state.loading = WorktreeLoadingState::Idle;
                 if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none()
@@ -1796,8 +1794,7 @@ mod tests {
 
         // Add worktree item for testing
         app.worktrees.push(WorktreeItem::new(
-            "test-id".to_string(),
-            "test-branch".to_string(),
+            "test-branch",
             PathBuf::from("/path/to/worktree"),
             GitWorktreeStatus::default(),
         ));
@@ -1886,7 +1883,6 @@ mod tests {
         // Add worktrees
         for i in 0..3 {
             app.worktrees.push(WorktreeItem::new(
-                format!("id-{i}"),
                 format!("branch-{i}"),
                 PathBuf::from(format!("/path/{i}")),
                 GitWorktreeStatus::default(),
@@ -1913,7 +1909,6 @@ mod tests {
 
         for i in 0..3 {
             app.worktrees.push(WorktreeItem::new(
-                format!("id-{i}"),
                 format!("branch-{i}"),
                 PathBuf::from(format!("/path/{i}")),
                 GitWorktreeStatus::default(),

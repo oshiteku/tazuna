@@ -67,8 +67,8 @@ impl PopupSection {
 /// Worktree item for popup display
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeItem {
-    /// Session ID (directory name)
-    pub session_id: String,
+    /// Display name (directory name from path)
+    pub display_name: String,
     /// Branch name
     pub branch: String,
     /// Full path to worktree
@@ -78,16 +78,16 @@ pub struct WorktreeItem {
 }
 
 impl WorktreeItem {
-    /// Create new worktree item
+    /// Create new worktree item from path and branch
     #[must_use]
-    pub fn new(
-        session_id: impl Into<String>,
-        branch: impl Into<String>,
-        path: PathBuf,
-        status: GitWorktreeStatus,
-    ) -> Self {
+    pub fn new(branch: impl Into<String>, path: PathBuf, status: GitWorktreeStatus) -> Self {
+        let display_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
         Self {
-            session_id: session_id.into(),
+            display_name,
             branch: branch.into(),
             path,
             status,
@@ -631,8 +631,8 @@ impl<'a> WorkspacePopup<'a> {
                 let indicator_color = wt.status_color();
                 let indicator = Span::styled("◆ ", Style::default().fg(indicator_color));
 
-                let session_id = Span::styled(
-                    &wt.session_id[..8.min(wt.session_id.len())],
+                let display_name = Span::styled(
+                    &wt.display_name[..8.min(wt.display_name.len())],
                     Style::default().fg(Color::Yellow),
                 );
                 let branch = Span::styled(
@@ -641,7 +641,7 @@ impl<'a> WorkspacePopup<'a> {
                 );
 
                 // Add status indicator: [*↑3↓2] or [⊘] or [?]
-                let mut spans = vec![indicator, session_id, branch];
+                let mut spans = vec![indicator, display_name, branch];
                 if let Some(status_str) = wt.status_display() {
                     spans.push(Span::styled(
                         format!(" [{status_str}]"),
@@ -864,12 +864,11 @@ mod tests {
     #[test]
     fn worktree_item_new() {
         let item = WorktreeItem::new(
-            "abc123",
             "jinba/abc123",
             PathBuf::from("/path/to/worktree"),
             GitWorktreeStatus::default(),
         );
-        assert_eq!(item.session_id, "abc123");
+        assert_eq!(item.display_name, "worktree");
         assert_eq!(item.branch, "jinba/abc123");
         assert_eq!(item.path, PathBuf::from("/path/to/worktree"));
         assert!(!item.status.dirty);
@@ -877,19 +876,13 @@ mod tests {
 
     #[test]
     fn worktree_item_status_display_clean() {
-        let item = WorktreeItem::new(
-            "test",
-            "main",
-            PathBuf::from("/path"),
-            GitWorktreeStatus::default(),
-        );
+        let item = WorktreeItem::new("main", PathBuf::from("/path"), GitWorktreeStatus::default());
         assert_eq!(item.status_display(), None);
     }
 
     #[test]
     fn worktree_item_status_display_dirty() {
         let item = WorktreeItem::new(
-            "test",
             "main",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -903,7 +896,6 @@ mod tests {
     #[test]
     fn worktree_item_status_display_ahead_behind() {
         let item = WorktreeItem::new(
-            "test",
             "main",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -918,7 +910,6 @@ mod tests {
     #[test]
     fn worktree_item_status_display_detached() {
         let item = WorktreeItem::new(
-            "test",
             "HEAD",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -932,7 +923,6 @@ mod tests {
     #[test]
     fn worktree_item_status_display_no_upstream() {
         let item = WorktreeItem::new(
-            "test",
             "main",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -1103,18 +1093,16 @@ mod tests {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees = vec![
             WorktreeItem::new(
-                "abc12345-1234-5678-9abc-def012345678",
                 "jinba/abc123",
-                PathBuf::from("/path"),
+                PathBuf::from("/worktrees/abc12345"),
                 GitWorktreeStatus {
                     dirty: true,
                     ..Default::default()
                 },
             ),
             WorktreeItem::new(
-                "def67890-1234-5678-9abc-def012345678",
                 "feature/test",
-                PathBuf::from("/path2"),
+                PathBuf::from("/worktrees/def67890"),
                 GitWorktreeStatus {
                     ahead: 2,
                     behind: 1,
@@ -1130,7 +1118,7 @@ mod tests {
         popup.render(area, &mut buf, &mut state);
 
         let output = buffer_to_string(&buf);
-        // First 8 chars of session_id
+        // Display names from path
         assert!(output.contains("abc12345"));
         assert!(output.contains("def67890"));
         assert!(output.contains("jinba/abc123"));
@@ -1351,7 +1339,6 @@ mod tests {
     #[test]
     fn worktree_item_status_color_dirty() {
         let item = WorktreeItem::new(
-            "id",
             "branch",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -1365,7 +1352,6 @@ mod tests {
     #[test]
     fn worktree_item_status_color_behind() {
         let item = WorktreeItem::new(
-            "id",
             "branch",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -1379,7 +1365,6 @@ mod tests {
     #[test]
     fn worktree_item_status_color_ahead() {
         let item = WorktreeItem::new(
-            "id",
             "branch",
             PathBuf::from("/path"),
             GitWorktreeStatus {
@@ -1393,7 +1378,6 @@ mod tests {
     #[test]
     fn worktree_item_status_color_clean() {
         let item = WorktreeItem::new(
-            "id",
             "branch",
             PathBuf::from("/path"),
             GitWorktreeStatus::default(),

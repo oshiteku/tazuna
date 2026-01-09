@@ -29,8 +29,6 @@ pub struct GitWorktreeStatus {
 /// Information about a managed worktree
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeInfo {
-    /// Session ID that owns this worktree
-    pub session_id: String,
     /// Path to the worktree directory
     pub path: PathBuf,
     /// Branch name for this worktree
@@ -41,22 +39,17 @@ pub struct WorktreeInfo {
 
 /// Abstraction over git worktree operations
 pub trait WorktreeManager: Send + Sync {
-    /// Create a worktree for the given session
+    /// Create a new worktree with auto-generated directory name
     ///
     /// # Arguments
-    /// * `session_id` - Unique session identifier
-    /// * `branch_name` - Optional branch name override (uses config prefix + `session_id` if None)
+    /// * `branch_name` - Optional branch name override (auto-generated if None)
     ///
     /// # Returns
     /// Tuple of (worktree path, branch name)
     fn create_worktree(
         &self,
-        session_id: &str,
         branch_name: Option<&str>,
     ) -> Result<(PathBuf, String), WorktreeError>;
-
-    /// Remove a worktree for the given session
-    fn remove_worktree(&self, session_id: &str) -> Result<(), WorktreeError>;
 
     /// List all managed worktrees
     fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, WorktreeError>;
@@ -64,28 +57,18 @@ pub trait WorktreeManager: Send + Sync {
     /// Check if the manager operates on a valid git repository
     fn is_git_repo(&self) -> bool;
 
-    /// Get the worktree path for a session (without creating)
-    fn worktree_path(&self, session_id: &str) -> PathBuf;
-
-    /// Pull latest changes from remote
-    ///
-    /// # Arguments
-    /// * `session_id` - Session/worktree identifier
-    /// * `strategy` - Merge or rebase strategy
-    fn git_pull(&self, session_id: &str, strategy: PullStrategy) -> Result<(), WorktreeError>;
-
     /// Remove a worktree by its path
     ///
     /// # Arguments
     /// * `path` - Path to the worktree directory
-    fn remove_worktree_path(&self, path: &Path) -> Result<(), WorktreeError>;
+    fn remove_worktree(&self, path: &Path) -> Result<(), WorktreeError>;
 
     /// Pull latest changes from remote by path
     ///
     /// # Arguments
     /// * `path` - Path to the worktree directory
     /// * `strategy` - Merge or rebase strategy
-    fn git_pull_path(&self, path: &Path, strategy: PullStrategy) -> Result<(), WorktreeError>;
+    fn git_pull(&self, path: &Path, strategy: PullStrategy) -> Result<(), WorktreeError>;
 
     /// Get git status for a worktree by path
     ///
@@ -110,7 +93,7 @@ pub mod mock {
     /// Mock worktree manager for testing
     #[derive(Debug)]
     pub struct MockWorktreeManager {
-        worktrees: Mutex<HashMap<String, WorktreeInfo>>,
+        worktrees: Mutex<HashMap<PathBuf, WorktreeInfo>>,
         is_repo: bool,
         repo_name: String,
         base_path: PathBuf,
@@ -154,7 +137,6 @@ pub mod mock {
     impl WorktreeManager for MockWorktreeManager {
         fn create_worktree(
             &self,
-            session_id: &str,
             branch_name: Option<&str>,
         ) -> Result<(PathBuf, String), WorktreeError> {
             if !self.is_repo {
@@ -166,22 +148,20 @@ pub mod mock {
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            if worktrees.contains_key(session_id) {
-                return Err(WorktreeError::WorktreeExists {
-                    session_id: session_id.to_string(),
-                });
+            // Generate unique directory name
+            let dir_id = uuid::Uuid::new_v4().to_string();
+            let path = self.base_path.join(&self.repo_name).join(&dir_id);
+
+            if worktrees.contains_key(&path) {
+                return Err(WorktreeError::WorktreeExists { path });
             }
 
-            let path = self.worktree_path(session_id);
-            let branch = branch_name.map_or_else(
-                || format!("{}{}", self.branch_prefix, session_id),
-                String::from,
-            );
+            let branch = branch_name
+                .map_or_else(|| format!("{}{}", self.branch_prefix, dir_id), String::from);
 
             worktrees.insert(
-                session_id.to_string(),
+                path.clone(),
                 WorktreeInfo {
-                    session_id: session_id.to_string(),
                     path: path.clone(),
                     branch: branch.clone(),
                     status: GitWorktreeStatus::default(),
@@ -189,21 +169,6 @@ pub mod mock {
             );
 
             Ok((path, branch))
-        }
-
-        fn remove_worktree(&self, session_id: &str) -> Result<(), WorktreeError> {
-            let mut worktrees = self
-                .worktrees
-                .lock()
-                .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
-
-            worktrees
-                .remove(session_id)
-                .ok_or_else(|| WorktreeError::WorktreeNotFound {
-                    session_id: session_id.to_string(),
-                })?;
-
-            Ok(())
         }
 
         fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, WorktreeError> {
@@ -219,65 +184,35 @@ pub mod mock {
             self.is_repo
         }
 
-        fn worktree_path(&self, session_id: &str) -> PathBuf {
-            self.base_path.join(&self.repo_name).join(session_id)
-        }
-
-        fn git_pull(&self, session_id: &str, _strategy: PullStrategy) -> Result<(), WorktreeError> {
-            let worktrees = self
-                .worktrees
-                .lock()
-                .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
-
-            if !worktrees.contains_key(session_id) {
-                return Err(WorktreeError::WorktreeNotFound {
-                    session_id: session_id.to_string(),
-                });
-            }
-
-            // Mock: always succeed for existing worktrees
-            Ok(())
-        }
-
-        fn remove_worktree_path(&self, path: &Path) -> Result<(), WorktreeError> {
+        fn remove_worktree(&self, path: &Path) -> Result<(), WorktreeError> {
             let mut worktrees = self
                 .worktrees
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            // Find worktree by path
-            let session_id = worktrees
-                .iter()
-                .find(|(_, info)| info.path == path)
-                .map(|(id, _)| id.clone());
-
-            match session_id {
-                Some(id) => {
-                    worktrees.remove(&id);
-                    Ok(())
-                }
-                None => Err(WorktreeError::WorktreePathNotFound {
+            worktrees
+                .remove(path)
+                .ok_or_else(|| WorktreeError::WorktreeNotFound {
                     path: path.to_path_buf(),
-                }),
-            }
+                })?;
+
+            Ok(())
         }
 
-        fn git_pull_path(&self, path: &Path, _strategy: PullStrategy) -> Result<(), WorktreeError> {
+        fn git_pull(&self, path: &Path, _strategy: PullStrategy) -> Result<(), WorktreeError> {
             let worktrees = self
                 .worktrees
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            // Find worktree by path
-            let found = worktrees.iter().any(|(_, info)| info.path == path);
-
-            if found {
-                Ok(())
-            } else {
-                Err(WorktreeError::WorktreePathNotFound {
+            if !worktrees.contains_key(path) {
+                return Err(WorktreeError::WorktreeNotFound {
                     path: path.to_path_buf(),
-                })
+                });
             }
+
+            // Mock: always succeed for existing worktrees
+            Ok(())
         }
 
         fn get_status(&self, path: &Path) -> Result<GitWorktreeStatus, WorktreeError> {
@@ -286,12 +221,10 @@ pub mod mock {
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            // Find worktree by path and return its status
             worktrees
-                .iter()
-                .find(|(_, info)| info.path == path)
-                .map(|(_, info)| info.status.clone())
-                .ok_or_else(|| WorktreeError::WorktreePathNotFound {
+                .get(path)
+                .map(|info| info.status.clone())
+                .ok_or_else(|| WorktreeError::WorktreeNotFound {
                     path: path.to_path_buf(),
                 })
         }
@@ -302,14 +235,11 @@ pub mod mock {
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            // Find worktree by path
-            let found = worktrees.iter().any(|(_, info)| info.path == path);
-
-            if found {
+            if worktrees.contains_key(path) {
                 // Mock: always succeed for existing worktrees
                 Ok(())
             } else {
-                Err(WorktreeError::WorktreePathNotFound {
+                Err(WorktreeError::WorktreeNotFound {
                     path: path.to_path_buf(),
                 })
             }
@@ -355,12 +285,10 @@ mod tests {
     #[test]
     fn worktree_info_fields() {
         let info = WorktreeInfo {
-            session_id: "test-123".to_string(),
             path: PathBuf::from("/repo/.jinba/worktrees/test-123"),
             branch: "jinba/test-123".to_string(),
             status: GitWorktreeStatus::default(),
         };
-        assert_eq!(info.session_id, "test-123");
         assert_eq!(info.path, PathBuf::from("/repo/.jinba/worktrees/test-123"));
         assert_eq!(info.branch, "jinba/test-123");
         assert!(!info.status.dirty);
@@ -369,19 +297,17 @@ mod tests {
     #[test]
     fn mock_create_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, branch) = manager.create_worktree("session-1", None).unwrap();
-        // base_path=/tmp/jinba/worktrees, repo_name=repo
-        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
-        assert_eq!(branch, "jinba/session-1");
+        let (path, branch) = manager.create_worktree(None).unwrap();
+        // Path should be under base_path/repo_name/uuid
+        assert!(path.starts_with("/tmp/jinba/worktrees/repo/"));
+        assert!(branch.starts_with("jinba/"));
     }
 
     #[test]
     fn mock_create_worktree_with_custom_branch() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, branch) = manager
-            .create_worktree("session-1", Some("feature/custom"))
-            .unwrap();
-        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/session-1"));
+        let (path, branch) = manager.create_worktree(Some("feature/custom")).unwrap();
+        assert!(path.starts_with("/tmp/jinba/worktrees/repo/"));
         assert_eq!(branch, "feature/custom");
 
         let worktrees = manager.list_worktrees().unwrap();
@@ -392,38 +318,26 @@ mod tests {
     #[test]
     fn mock_create_worktree_not_git_repo() {
         let manager = MockWorktreeManager::new(PathBuf::from("/not-repo"), false);
-        let result = manager.create_worktree("session-1", None);
+        let result = manager.create_worktree(None);
         assert!(matches!(result, Err(WorktreeError::NotGitRepo(_))));
-    }
-
-    #[test]
-    fn mock_create_worktree_duplicate() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let _ = manager.create_worktree("session-1", None).unwrap();
-
-        let result = manager.create_worktree("session-1", None);
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreeExists { session_id }) if session_id == "session-1"
-        ));
     }
 
     #[test]
     fn mock_remove_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let _ = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree(None).unwrap();
 
-        assert!(manager.remove_worktree("session-1").is_ok());
+        assert!(manager.remove_worktree(&path).is_ok());
         assert!(manager.list_worktrees().unwrap().is_empty());
     }
 
     #[test]
     fn mock_remove_worktree_not_found() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.remove_worktree("nonexistent");
+        let result = manager.remove_worktree(Path::new("/nonexistent"));
         assert!(matches!(
             result,
-            Err(WorktreeError::WorktreeNotFound { session_id }) if session_id == "nonexistent"
+            Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }
 
@@ -437,9 +351,9 @@ mod tests {
     #[test]
     fn mock_list_worktrees_multiple() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let _ = manager.create_worktree("session-1", None).unwrap();
-        let _ = manager.create_worktree("session-2", None).unwrap();
-        let _ = manager.create_worktree("session-3", None).unwrap();
+        let _ = manager.create_worktree(None).unwrap();
+        let _ = manager.create_worktree(None).unwrap();
+        let _ = manager.create_worktree(None).unwrap();
 
         let worktrees = manager.list_worktrees().unwrap();
         assert_eq!(worktrees.len(), 3);
@@ -455,22 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn mock_worktree_path_format() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/my/repo"), true);
-        let path = manager.worktree_path("abc-123");
-        // base_path=/tmp/jinba/worktrees, repo_name=repo
-        assert_eq!(path, PathBuf::from("/tmp/jinba/worktrees/repo/abc-123"));
-    }
-
-    #[test]
     fn mock_with_branch_prefix() {
         let manager =
             MockWorktreeManager::new(PathBuf::from("/repo"), true).with_branch_prefix("feature/");
-        let (_, branch) = manager.create_worktree("test", None).unwrap();
-        assert_eq!(branch, "feature/test");
+        let (_, branch) = manager.create_worktree(None).unwrap();
+        assert!(branch.starts_with("feature/"));
 
         let worktrees = manager.list_worktrees().unwrap();
-        assert_eq!(worktrees[0].branch, "feature/test");
+        assert!(worktrees[0].branch.starts_with("feature/"));
     }
 
     #[test]
@@ -478,11 +384,11 @@ mod tests {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let _ = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree(None).unwrap();
 
         // Both strategies should succeed for existing worktrees
-        assert!(manager.git_pull("session-1", PullStrategy::Merge).is_ok());
-        assert!(manager.git_pull("session-1", PullStrategy::Rebase).is_ok());
+        assert!(manager.git_pull(&path, PullStrategy::Merge).is_ok());
+        assert!(manager.git_pull(&path, PullStrategy::Rebase).is_ok());
     }
 
     #[test]
@@ -490,62 +396,18 @@ mod tests {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.git_pull("nonexistent", PullStrategy::Merge);
+        let result = manager.git_pull(Path::new("/nonexistent"), PullStrategy::Merge);
 
         assert!(matches!(
             result,
-            Err(WorktreeError::WorktreeNotFound { session_id }) if session_id == "nonexistent"
-        ));
-    }
-
-    #[test]
-    fn mock_remove_worktree_path_success() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree("session-1", None).unwrap();
-
-        assert!(manager.remove_worktree_path(&path).is_ok());
-        assert!(manager.list_worktrees().unwrap().is_empty());
-    }
-
-    #[test]
-    fn mock_remove_worktree_path_not_found() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.remove_worktree_path(Path::new("/nonexistent/path"));
-
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreePathNotFound { .. })
-        ));
-    }
-
-    #[test]
-    fn mock_git_pull_path_success() {
-        use crate::config::PullStrategy;
-
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree("session-1", None).unwrap();
-
-        assert!(manager.git_pull_path(&path, PullStrategy::Merge).is_ok());
-        assert!(manager.git_pull_path(&path, PullStrategy::Rebase).is_ok());
-    }
-
-    #[test]
-    fn mock_git_pull_path_not_found() {
-        use crate::config::PullStrategy;
-
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.git_pull_path(Path::new("/nonexistent/path"), PullStrategy::Merge);
-
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreePathNotFound { .. })
+            Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }
 
     #[test]
     fn mock_get_status_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree(None).unwrap();
 
         let status = manager.get_status(&path).unwrap();
         // Default status from mock
@@ -561,14 +423,14 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(WorktreeError::WorktreePathNotFound { .. })
+            Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }
 
     #[test]
     fn mock_git_fetch_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree("session-1", None).unwrap();
+        let (path, _) = manager.create_worktree(None).unwrap();
 
         assert!(manager.git_fetch(&path).is_ok());
     }
@@ -580,7 +442,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(WorktreeError::WorktreePathNotFound { .. })
+            Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }
 }
