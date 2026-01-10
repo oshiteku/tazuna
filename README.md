@@ -53,7 +53,7 @@ jinba uses a Claude Code plugin for hooks integration (notifications, permission
 | `Ctrl+m` | Confirm selection (Enter) |
 | `Ctrl+g` | Cancel (close popup) |
 | `Tab` / `Shift+Tab` | Switch section |
-| `j` / `k` or `↑` / `↓` | Navigate within section |
+| `↑` / `↓` | Navigate within section |
 
 ### Text Selection
 

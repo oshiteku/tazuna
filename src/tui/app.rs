@@ -287,7 +287,7 @@ impl TuiApp {
                 self.state = AppState::Normal;
                 Some(AppAction::CloseSession { id: session_id })
             }
-            KeyCode::Char('k' | 'K') | KeyCode::Esc => {
+            KeyCode::Char('n' | 'N') | KeyCode::Esc => {
                 self.state = AppState::Normal;
                 None
             }
@@ -399,8 +399,8 @@ impl TuiApp {
     #[allow(clippy::unused_self)]
     fn handle_key_session_section(&mut self, key: KeyEvent) -> Option<AppAction> {
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
-            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
+            KeyCode::Down => Some(AppAction::SelectNext),
+            KeyCode::Up => Some(AppAction::SelectPrev),
             KeyCode::Enter => Some(AppAction::ConfirmSelection),
             KeyCode::Char('d') => self.selected_session_for_close(),
             _ => None,
@@ -422,8 +422,8 @@ impl TuiApp {
     /// Handle key event in worktrees section
     fn handle_key_worktree_section(&mut self, key: KeyEvent) -> Option<AppAction> {
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
-            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
+            KeyCode::Down => Some(AppAction::SelectNext),
+            KeyCode::Up => Some(AppAction::SelectPrev),
             KeyCode::Enter => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
                 path: w.path.clone(),
             }),
@@ -2138,12 +2138,6 @@ mod tests {
         app.state = AppState::WorkspacePopup;
         app.popup_state.section = PopupSection::Sessions;
 
-        let action = app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
-        assert_eq!(action, Some(AppAction::SelectNext));
-
-        let action = app.handle_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
-        assert_eq!(action, Some(AppAction::SelectPrev));
-
         let action = app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(action, Some(AppAction::SelectNext));
 
@@ -2168,7 +2162,7 @@ mod tests {
         ));
         app.popup_state.worktree_list.select(Some(0));
 
-        let action = app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        let action = app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(action, Some(AppAction::SelectNext));
 
         let action = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -3025,7 +3019,7 @@ mod tests {
             exit_code: Some(0),
         };
 
-        let key = KeyEvent::new(KeyCode::Char('K'), KeyModifiers::NONE);
+        let key = KeyEvent::new(KeyCode::Char('N'), KeyModifiers::NONE);
         let action = app.handle_key(key);
 
         assert_eq!(action, None);
@@ -3058,7 +3052,7 @@ mod tests {
             exit_code: Some(0),
         };
 
-        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
         let action = app.handle_key(key);
 
         assert_eq!(action, None);

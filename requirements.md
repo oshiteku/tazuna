@@ -250,7 +250,7 @@ Emacs-style navigation with cross-section wrapping.
 | `Ctrl+m` | Confirm selection (Enter equivalent) |
 | `Ctrl+g` | Cancel (close popup) |
 | `Tab` / `Shift+Tab` | Switch section |
-| `j` / `k` or `↑` / `↓` | Navigate within current section |
+| `↑` / `↓` | Navigate within current section |
 | `d` | Delete worktree (in Worktrees section) |
 | `p` | Pull worktree (in Worktrees section) |
 
