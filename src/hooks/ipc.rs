@@ -26,6 +26,49 @@ pub fn default_socket_path() -> PathBuf {
         .join(SOCKET_NAME)
 }
 
+/// Get socket path for specific PID (~/.jinba/sockets/<pid>.sock)
+#[must_use]
+pub fn socket_path_for_pid(pid: u32) -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(SOCKET_DIR)
+        .join(format!("{pid}.sock"))
+}
+
+/// Get socket path for current process
+#[must_use]
+pub fn current_socket_path() -> PathBuf {
+    socket_path_for_pid(std::process::id())
+}
+
+/// Extract PID from socket filename (e.g., "1234.sock" → Some(1234))
+fn extract_pid_from_socket_path(path: &Path) -> Option<u32> {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.parse().ok())
+}
+
+/// Check if process with given PID is alive
+fn is_process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: kill with signal 0 only checks process existence, no signal sent
+        #[allow(clippy::cast_possible_wrap)]
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if result == 0 {
+            return true;
+        }
+        // Check errno: ESRCH means process doesn't exist, EPERM means it exists but no permission
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        errno == libc::EPERM
+    }
+    #[cfg(not(unix))]
+    {
+        // Conservative: assume alive on non-Unix platforms
+        true
+    }
+}
+
 /// IPC server listening for hook events
 pub struct HooksServer {
     socket_path: PathBuf,
@@ -41,8 +84,14 @@ impl HooksServer {
             std::fs::create_dir_all(parent).map_err(HooksError::IpcFailed)?;
         }
 
-        // Remove existing socket file if present
+        // Stale socket detection and cleanup
         if socket_path.exists() {
+            if let Some(pid) = extract_pid_from_socket_path(socket_path) {
+                if is_process_alive(pid) {
+                    return Err(HooksError::SocketInUse(socket_path.to_path_buf()));
+                }
+                info!("Removing stale socket from dead process {pid}");
+            }
             std::fs::remove_file(socket_path).map_err(HooksError::IpcFailed)?;
         }
 
@@ -356,5 +405,134 @@ mod tests {
         let result = HooksClient::from_env();
 
         assert!(matches!(result, Err(HooksError::MissingEnv(_))));
+    }
+
+    // Phase 1: PID-based socket path tests
+
+    #[test]
+    fn socket_path_for_pid_contains_pid() {
+        let path = socket_path_for_pid(1234);
+        assert!(path.to_string_lossy().ends_with("1234.sock"));
+    }
+
+    #[test]
+    fn socket_path_for_pid_zero() {
+        let path = socket_path_for_pid(0);
+        assert!(path.to_string_lossy().ends_with("0.sock"));
+    }
+
+    #[test]
+    fn socket_path_for_pid_structure() {
+        let path = socket_path_for_pid(5678);
+        // Should be in .jinba/sockets directory
+        assert!(path.to_string_lossy().contains(".jinba/sockets"));
+    }
+
+    #[test]
+    fn current_socket_path_uses_process_id() {
+        let path = current_socket_path();
+        let expected_suffix = format!("{}.sock", std::process::id());
+        assert!(path.to_string_lossy().ends_with(&expected_suffix));
+    }
+
+    #[test]
+    fn extract_pid_from_socket_path_numeric() {
+        let path = PathBuf::from("/tmp/1234.sock");
+        assert_eq!(extract_pid_from_socket_path(&path), Some(1234));
+    }
+
+    #[test]
+    fn extract_pid_from_socket_path_main_sock() {
+        let path = PathBuf::from("/tmp/main.sock");
+        assert_eq!(extract_pid_from_socket_path(&path), None);
+    }
+
+    #[test]
+    fn extract_pid_from_socket_path_non_numeric() {
+        let path = PathBuf::from("/tmp/abc.sock");
+        assert_eq!(extract_pid_from_socket_path(&path), None);
+    }
+
+    #[test]
+    fn extract_pid_from_socket_path_mixed() {
+        let path = PathBuf::from("/tmp/pid1234.sock");
+        assert_eq!(extract_pid_from_socket_path(&path), None);
+    }
+
+    // Phase 2: Process alive detection tests
+
+    #[test]
+    fn is_process_alive_self() {
+        // Current process should always be alive
+        assert!(is_process_alive(std::process::id()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn is_process_alive_init() {
+        // PID 1 (init/systemd) should always exist on Unix
+        assert!(is_process_alive(1));
+    }
+
+    #[test]
+    fn is_process_alive_dead_process() {
+        // Use a high but valid PID range value that's extremely unlikely to exist
+        // Linux max PID is typically 4194304 (2^22), so 999_999_999 should not exist
+        // but won't overflow to special values when cast to pid_t
+        assert!(!is_process_alive(999_999_999));
+    }
+
+    // Phase 4: HooksServer stale detection tests
+
+    #[tokio::test]
+    async fn server_cleans_up_stale_socket() {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        // Use a PID that definitely doesn't exist
+        let socket_path = temp.path().join("999999999.sock");
+        let (tx, _rx) = mpsc::channel(16);
+
+        // Create a fake stale socket file
+        std::fs::write(&socket_path, "").expect("create fake socket");
+        assert!(socket_path.exists());
+
+        // Server should detect stale socket and succeed
+        let server = HooksServer::new(&socket_path, tx).expect("create server with stale cleanup");
+        assert!(socket_path.exists()); // New socket created
+
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn server_rejects_socket_in_use() {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        // Use current process PID - socket would be "in use"
+        let socket_path = temp.path().join(format!("{}.sock", std::process::id()));
+        let (tx, _rx) = mpsc::channel(16);
+
+        // Create a fake socket file with current PID
+        std::fs::write(&socket_path, "").expect("create fake socket");
+        assert!(socket_path.exists());
+
+        // Server should detect socket is in use and fail
+        let result = HooksServer::new(&socket_path, tx);
+        assert!(matches!(result, Err(HooksError::SocketInUse(_))));
+    }
+
+    #[tokio::test]
+    async fn server_allows_non_pid_socket_cleanup() {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        // Use a non-PID socket name (legacy format)
+        let socket_path = temp.path().join("legacy.sock");
+        let (tx, _rx) = mpsc::channel(16);
+
+        // Create a fake legacy socket file
+        std::fs::write(&socket_path, "").expect("create fake socket");
+        assert!(socket_path.exists());
+
+        // Server should clean up legacy socket without PID check
+        let server = HooksServer::new(&socket_path, tx).expect("create server with legacy cleanup");
+        assert!(socket_path.exists()); // New socket created
+
+        drop(server);
     }
 }

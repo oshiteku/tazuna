@@ -1419,6 +1419,7 @@ dependencies = [
  "crossterm",
  "dirs",
  "insta",
+ "libc",
  "notify-rust",
  "portable-pty",
  "ratatui",

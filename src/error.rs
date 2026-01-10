@@ -148,6 +148,10 @@ pub enum HooksError {
     #[error("socket not found: {}", .0.display())]
     SocketNotFound(PathBuf),
 
+    /// Socket in use by another jinba instance
+    #[error("socket in use by another jinba instance: {}", .0.display())]
+    SocketInUse(PathBuf),
+
     /// Invalid session ID
     #[error("invalid session ID: {0}")]
     InvalidSessionId(String),
@@ -290,5 +294,15 @@ mod tests {
         };
         let err = SessionError::Worktree(wt_err);
         assert!(err.to_string().contains("worktree operation failed"));
+    }
+
+    #[test]
+    fn hooks_error_socket_in_use_display() {
+        let err = HooksError::SocketInUse(PathBuf::from("/tmp/1234.sock"));
+        assert!(
+            err.to_string()
+                .contains("socket in use by another jinba instance")
+        );
+        assert!(err.to_string().contains("/tmp/1234.sock"));
     }
 }

@@ -18,7 +18,7 @@ use jinba::session::{SessionEvent, SessionId};
 use jinba::tui::TuiApp;
 use jinba::{
     Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativePty, NativeWorktreeManager,
-    SessionManager, default_socket_path,
+    SessionManager, current_socket_path,
 };
 
 /// Guard to ensure terminal cleanup on drop
@@ -101,7 +101,7 @@ async fn run_tui() -> Result<()> {
 
     // Setup hooks IPC server
     let (hook_tx, mut hook_rx) = mpsc::channel(64);
-    let socket_path = default_socket_path();
+    let socket_path = current_socket_path();
     let hooks_server =
         HooksServer::new(&socket_path, hook_tx).context("failed to create hooks server")?;
     tokio::spawn(hooks_server.run());
