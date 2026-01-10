@@ -20,8 +20,9 @@ use crate::error::SessionError;
 use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
-    ConfirmQuitPopup, ErrorPopup, IssueItem, PopupSection, SessionItem, SessionTerminatedPopup,
-    WorkspacePopup, WorkspacePopupState, WorktreeItem, WorktreeLoadingState, centered_rect,
+    ActionSelectPopup, ActionSelectPopupState, ConfirmPermissionsPopup, ConfirmQuitPopup,
+    ErrorPopup, IssueItem, PopupSection, SessionItem, SessionTerminatedPopup, WorkspacePopup,
+    WorkspacePopupState, WorktreeItem, WorktreeLoadingState, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -63,6 +64,27 @@ pub enum AppState {
         session_id: SessionId,
         /// Exit code if available
         exit_code: Option<i32>,
+    },
+    /// Loading state for issue (fetching details + generating actions)
+    IssueLoading {
+        /// Issue number being loaded
+        issue_number: u32,
+    },
+    /// Action selection popup for issue
+    ActionSelectPopup {
+        /// Selected issue number
+        issue_number: u32,
+        /// Generated action choices
+        choices: Vec<crate::github::ActionChoice>,
+    },
+    /// Confirm dangerous permissions popup
+    ConfirmPermissions {
+        /// Branch to be created
+        branch: String,
+        /// Prompt to be injected
+        prompt: String,
+        /// Whether "Yes" is selected
+        selected_yes: bool,
     },
 }
 
@@ -133,6 +155,16 @@ pub enum AppAction {
     CrossSectionPrev,
     /// Close terminated session (remove from list + cleanup worktree)
     CloseSession { id: SessionId },
+    /// Select issue from issues section
+    SelectIssue { number: u32 },
+    /// Select action choice from action popup
+    SelectActionChoice { index: usize },
+    /// Toggle Yes/No in confirm permissions
+    TogglePermissionsChoice,
+    /// Confirm dangerous permissions (Y selected)
+    ConfirmDangerousPermissions,
+    /// Cancel and return to normal
+    CancelIssueFlow,
 }
 
 /// Session snapshot for display
@@ -182,6 +214,10 @@ pub struct TuiApp {
     scroll_offsets: HashMap<SessionId, usize>,
     /// Should quit flag
     should_quit: bool,
+    /// Pending auto-input for newly created session
+    pending_auto_input: Option<(SessionId, Vec<crate::session::AutoInputStep>)>,
+    /// Action select popup state
+    action_select_state: ActionSelectPopupState,
 }
 
 impl TuiApp {
@@ -210,6 +246,8 @@ impl TuiApp {
             default_args,
             scroll_offsets: HashMap::new(),
             should_quit: false,
+            pending_auto_input: None,
+            action_select_state: ActionSelectPopupState::new(),
         }
     }
 
@@ -286,6 +324,80 @@ impl TuiApp {
             AppState::SessionTerminatedPopup { session_id, .. } => {
                 self.handle_key_session_terminated_popup(key, session_id)
             }
+            AppState::IssueLoading { .. } => {
+                // During loading, only Esc/Ctrl-g cancels
+                self.handle_key_issue_loading(key)
+            }
+            AppState::ActionSelectPopup { .. } => self.handle_key_action_select_popup(key),
+            AppState::ConfirmPermissions { .. } => self.handle_key_confirm_permissions(key),
+        }
+    }
+
+    /// Handle key event in issue loading state
+    #[allow(clippy::unused_self)]
+    fn handle_key_issue_loading(&self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Esc => Some(AppAction::CancelIssueFlow),
+            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(AppAction::CancelIssueFlow)
+            }
+            _ => None,
+        }
+    }
+
+    /// Handle key event in action select popup
+    fn handle_key_action_select_popup(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Esc => Some(AppAction::CancelIssueFlow),
+            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(AppAction::CancelIssueFlow)
+            }
+            KeyCode::Up | KeyCode::Char('k') => Some(AppAction::SelectPrev),
+            KeyCode::Down | KeyCode::Char('j') => Some(AppAction::SelectNext),
+            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(AppAction::SelectPrev)
+            }
+            KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(AppAction::SelectNext)
+            }
+            KeyCode::Enter | KeyCode::Char('m')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                // Get selected index from action_select_state
+                if let AppState::ActionSelectPopup { ref choices, .. } = self.state
+                    && let Some(idx) = self.action_select_state.selected()
+                    && idx < choices.len()
+                {
+                    return Some(AppAction::SelectActionChoice { index: idx });
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Handle key event in confirm permissions popup
+    fn handle_key_confirm_permissions(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(AppAction::CancelIssueFlow)
+            }
+            KeyCode::Char('y' | 'Y') => Some(AppAction::ConfirmDangerousPermissions),
+            KeyCode::Esc | KeyCode::Char('n' | 'N') => Some(AppAction::CancelIssueFlow),
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
+                Some(AppAction::TogglePermissionsChoice)
+            }
+            KeyCode::Enter | KeyCode::Char('m')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                if let AppState::ConfirmPermissions { selected_yes, .. } = self.state
+                    && selected_yes
+                {
+                    return Some(AppAction::ConfirmDangerousPermissions);
+                }
+                Some(AppAction::CancelIssueFlow)
+            }
+            _ => None,
         }
     }
 
@@ -656,6 +768,88 @@ impl TuiApp {
             }
             AppAction::CloseSession { id } => {
                 self.close_session(id).await;
+            }
+            AppAction::SelectIssue { number } => {
+                // Transition to IssueLoading state
+                // TODO: Spawn async task to fetch issue + generate choices
+                self.state = AppState::IssueLoading {
+                    issue_number: number,
+                };
+            }
+            AppAction::SelectActionChoice { index } => {
+                // Get the choice and transition to ConfirmPermissions
+                if let AppState::ActionSelectPopup { ref choices, .. } = self.state
+                    && let Some(choice) = choices.get(index)
+                {
+                    self.state = AppState::ConfirmPermissions {
+                        branch: choice.branch.clone(),
+                        prompt: choice.prompt.clone(),
+                        selected_yes: false,
+                    };
+                }
+            }
+            AppAction::TogglePermissionsChoice => {
+                if let AppState::ConfirmPermissions {
+                    ref mut selected_yes,
+                    ..
+                } = self.state
+                {
+                    *selected_yes = !*selected_yes;
+                }
+            }
+            AppAction::ConfirmDangerousPermissions => {
+                if let AppState::ConfirmPermissions {
+                    ref branch,
+                    ref prompt,
+                    ..
+                } = self.state
+                {
+                    let branch = branch.clone();
+                    let prompt = prompt.clone();
+
+                    // Create session with auto-input for /plan + prompt
+                    let auto_input = vec![
+                        crate::session::AutoInputStep {
+                            data: b"/plan\r".to_vec(),
+                            delay_ms: 1000, // Wait for session to stabilize
+                        },
+                        crate::session::AutoInputStep {
+                            data: format!("{prompt}\r").into_bytes(),
+                            delay_ms: 500, // Wait for /plan to complete
+                        },
+                    ];
+
+                    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+                    let _ = self
+                        .cmd_tx
+                        .send(SessionCommand::CreateWithAutoInput {
+                            cmd: "claude".to_string(),
+                            args: vec!["--dangerously-skip-permissions".to_string()],
+                            cwd: None,
+                            branch_name: Some(branch),
+                            rows: self.size.0,
+                            cols: self.size.1,
+                            auto_input,
+                            response_tx,
+                        })
+                        .await;
+
+                    match response_rx.await {
+                        Ok(Ok(_id)) => {
+                            self.state = AppState::Normal;
+                        }
+                        Ok(Err(e)) => {
+                            self.show_error(e.to_string());
+                        }
+                        Err(_) => {
+                            self.show_error("Session creation cancelled".to_string());
+                        }
+                    }
+                }
+            }
+            AppAction::CancelIssueFlow => {
+                self.state = AppState::Normal;
+                self.action_select_state = ActionSelectPopupState::new();
             }
         }
         Ok(())
@@ -1061,7 +1255,11 @@ impl TuiApp {
     #[allow(clippy::too_many_lines)]
     pub fn handle_session_event(&mut self, event: SessionEvent) {
         match event {
-            SessionEvent::Created { id, branch } => {
+            SessionEvent::Created {
+                id,
+                branch,
+                auto_input,
+            } => {
                 // Create new session snapshot
                 let name = format!("session-{}", self.sessions.len() + 1);
                 self.sessions.push(SessionSnapshot {
@@ -1070,6 +1268,12 @@ impl TuiApp {
                     status: SessionStatus::Running,
                     branch,
                 });
+
+                // Schedule auto-input if present
+                if !auto_input.is_empty() {
+                    // Store auto-input to be processed by TUI event loop
+                    self.pending_auto_input = Some((id, auto_input));
+                }
 
                 // Create terminal buffer
                 let parser = vt100::Parser::new(self.size.0, self.size.1, 1000);
@@ -1178,6 +1382,7 @@ impl TuiApp {
     }
 
     /// Render UI
+    #[allow(clippy::too_many_lines)]
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
 
@@ -1273,6 +1478,37 @@ impl TuiApp {
                     .find(|s| s.id == session_id)
                     .map_or("Session", |s| &s.name);
                 let popup = SessionTerminatedPopup::new(session_name, exit_code);
+                frame.render_widget(popup, popup_area);
+            }
+            AppState::IssueLoading { issue_number } => {
+                // Show loading spinner for issue
+                let popup_area = centered_rect(40, 15, area);
+                let block = ratatui::widgets::Block::default()
+                    .title(format!(" Loading Issue #{issue_number}... "))
+                    .borders(ratatui::widgets::Borders::ALL)
+                    .border_style(ratatui::style::Style::default().fg(ratatui::style::Color::Cyan));
+                frame.render_widget(ratatui::widgets::Clear, popup_area);
+                frame.render_widget(block, popup_area);
+            }
+            AppState::ActionSelectPopup {
+                issue_number,
+                ref choices,
+            } => {
+                let popup_area = centered_rect(80, 40, area);
+                let popup = ActionSelectPopup::new(issue_number, choices);
+                frame.render_stateful_widget(popup, popup_area, &mut self.action_select_state);
+            }
+            AppState::ConfirmPermissions {
+                ref branch,
+                selected_yes,
+                ..
+            } => {
+                let popup_area = centered_rect(60, 35, area);
+                let popup = if selected_yes {
+                    ConfirmPermissionsPopup::new(branch).select_yes()
+                } else {
+                    ConfirmPermissionsPopup::new(branch).select_no()
+                };
                 frame.render_widget(popup, popup_area);
             }
             AppState::Normal => {}
@@ -1484,7 +1720,11 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.sessions[0].id, id);
@@ -1497,7 +1737,11 @@ mod tests {
         let id = SessionId::new_v4();
 
         // Create session first
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         // Send output
         app.handle_session_event(SessionEvent::Output {
@@ -1522,7 +1766,11 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
         app.handle_session_event(SessionEvent::TitleChanged {
             id,
             title: "My Session".to_string(),
@@ -1536,7 +1784,11 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
         app.handle_session_event(SessionEvent::Terminated {
             id,
             exit_code: Some(0),
@@ -1557,6 +1809,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -1574,6 +1827,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -1590,6 +1844,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -1605,7 +1860,11 @@ mod tests {
     fn test_scroll() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         app.scroll(-5);
         assert_eq!(app.scroll_offsets.get(&id), Some(&5));
@@ -1647,6 +1906,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -1788,6 +2048,7 @@ mod tests {
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
             branch: None,
+            auto_input: Vec::new(),
         });
         assert_eq!(app.session_count(), 1);
     }
@@ -1796,7 +2057,11 @@ mod tests {
     fn test_set_size() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         app.set_size(50, 120);
         assert_eq!(app.size, (50, 120));
@@ -1928,6 +2193,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -1958,6 +2224,7 @@ mod tests {
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
             branch: None,
+            auto_input: Vec::new(),
         });
 
         // Click beyond existing tabs
@@ -1977,6 +2244,7 @@ mod tests {
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
             branch: None,
+            auto_input: Vec::new(),
         });
 
         // Click below tab bar
@@ -2045,6 +2313,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
 
@@ -2059,6 +2328,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
         app.active_idx = 0;
@@ -2074,7 +2344,11 @@ mod tests {
     async fn test_dispatch_scroll() {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         app.dispatch(AppAction::Scroll(-5)).await.unwrap();
         assert_eq!(app.scroll_offsets.get(&id), Some(&5));
@@ -2084,7 +2358,11 @@ mod tests {
     async fn test_dispatch_resize_terminal() {
         let (mut app, mut rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         app.dispatch(AppAction::ResizeTerminal(50, 120))
             .await
@@ -2118,6 +2396,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
         app.state = AppState::WorkspacePopup;
@@ -2138,6 +2417,7 @@ mod tests {
             app.handle_session_event(SessionEvent::Created {
                 id: SessionId::new_v4(),
                 branch: None,
+                auto_input: Vec::new(),
             });
         }
         app.state = AppState::WorkspacePopup;
@@ -2153,7 +2433,11 @@ mod tests {
     async fn test_dispatch_send_input() {
         let (mut app, mut rx) = create_test_app();
         let id = SessionId::new_v4();
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         app.dispatch(AppAction::SendInput(b"hello".to_vec()))
             .await
@@ -2312,7 +2596,11 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
         // Error event should be logged (no state change)
         app.handle_session_event(SessionEvent::Error {
             id,
@@ -3008,7 +3296,11 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         let id = SessionId::new_v4();
 
-        app.handle_session_event(SessionEvent::Created { id, branch: None });
+        app.handle_session_event(SessionEvent::Created {
+            id,
+            branch: None,
+            auto_input: Vec::new(),
+        });
 
         // Terminate the active session
         app.handle_session_event(SessionEvent::Terminated {
@@ -3035,10 +3327,12 @@ mod tests {
         app.handle_session_event(SessionEvent::Created {
             id: id1,
             branch: None,
+            auto_input: Vec::new(),
         });
         app.handle_session_event(SessionEvent::Created {
             id: id2,
             branch: None,
+            auto_input: Vec::new(),
         });
 
         // Switch to first session (id1)
@@ -3350,7 +3644,11 @@ mod tests {
         fn render_with_terminal_content() {
             let (mut app, _rx) = create_test_app();
             let id = SessionId::new_v4();
-            app.handle_session_event(SessionEvent::Created { id, branch: None });
+            app.handle_session_event(SessionEvent::Created {
+                id,
+                branch: None,
+                auto_input: Vec::new(),
+            });
             app.handle_session_event(SessionEvent::Output {
                 id,
                 data: b"$ ls\r\nfile1.txt\r\nfile2.txt".to_vec(),

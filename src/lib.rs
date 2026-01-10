@@ -27,7 +27,7 @@ pub use hooks::{
 };
 pub use notification::{NotificationManager, NotificationStatus, TerminalBell, WebhookNotifier};
 pub use session::{
-    NativePty, OscParser, OscResult, PtyConfig, PtyHandle, Session, SessionCommand, SessionEvent,
-    SessionId, SessionManager, SessionStatus,
+    AutoInputStep, NativePty, OscParser, OscResult, PtyConfig, PtyHandle, Session, SessionCommand,
+    SessionEvent, SessionId, SessionManager, SessionStatus,
 };
 pub use worktree::{NativeWorktreeManager, WorktreeInfo, WorktreeManager};

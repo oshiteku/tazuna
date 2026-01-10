@@ -15,6 +15,15 @@ use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
 use crate::session::{Session, SessionId, SessionStatus};
 use crate::worktree::WorktreeManager;
 
+/// Auto-input step for session initialization
+#[derive(Debug, Clone)]
+pub struct AutoInputStep {
+    /// Data to send
+    pub data: Vec<u8>,
+    /// Delay in milliseconds before sending
+    pub delay_ms: u64,
+}
+
 /// Commands sent to `SessionManager`
 #[derive(Debug)]
 pub enum SessionCommand {
@@ -130,6 +139,25 @@ pub enum SessionCommand {
         /// Response channel (returns worktree path if cleaned)
         response_tx: oneshot::Sender<Result<Option<PathBuf>, SessionError>>,
     },
+    /// Create new session with auto-input sequence
+    CreateWithAutoInput {
+        /// Command to execute
+        cmd: String,
+        /// Command arguments
+        args: Vec<String>,
+        /// Working directory
+        cwd: Option<PathBuf>,
+        /// Custom branch name for worktree (None = auto-generate)
+        branch_name: Option<String>,
+        /// Terminal rows
+        rows: u16,
+        /// Terminal columns
+        cols: u16,
+        /// Auto-input steps to execute after session starts
+        auto_input: Vec<AutoInputStep>,
+        /// Response channel
+        response_tx: oneshot::Sender<Result<SessionId, SessionError>>,
+    },
 }
 
 /// Events emitted by `SessionManager`
@@ -141,6 +169,8 @@ pub enum SessionEvent {
         id: SessionId,
         /// Branch name (if worktree was created)
         branch: Option<String>,
+        /// Auto-input steps to execute (handled by `TuiApp`)
+        auto_input: Vec<AutoInputStep>,
     },
     /// Output received from session
     Output {
@@ -246,6 +276,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
     }
 
     /// Run main event loop
+    #[allow(clippy::too_many_lines)]
     pub async fn run(mut self, mut command_rx: mpsc::Receiver<SessionCommand>) {
         while let Some(cmd) = command_rx.recv().await {
             match cmd {
@@ -322,6 +353,29 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 }
                 SessionCommand::CloseSession { id, response_tx } => {
                     let result = self.handle_close_session(id);
+                    let _ = response_tx.send(result);
+                }
+                SessionCommand::CreateWithAutoInput {
+                    cmd,
+                    args,
+                    cwd,
+                    branch_name,
+                    rows,
+                    cols,
+                    auto_input,
+                    response_tx,
+                } => {
+                    let result = self
+                        .handle_create_with_auto_input(
+                            cmd,
+                            args,
+                            cwd,
+                            branch_name,
+                            rows,
+                            cols,
+                            auto_input,
+                        )
+                        .await;
                     let _ = response_tx.send(result);
                 }
             }
@@ -509,7 +563,102 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         // Emit created event
         let _ = self
             .event_tx
-            .send(SessionEvent::Created { id, branch })
+            .send(SessionEvent::Created {
+                id,
+                branch,
+                auto_input: Vec::new(),
+            })
+            .await;
+
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn handle_create_with_auto_input(
+        &mut self,
+        cmd: String,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+        branch_name: Option<String>,
+        rows: u16,
+        cols: u16,
+        auto_input: Vec<AutoInputStep>,
+    ) -> Result<SessionId, SessionError> {
+        // Check session limit
+        if self.sessions.len() >= self.max_sessions {
+            return Err(SessionError::LimitReached {
+                max: self.max_sessions,
+            });
+        }
+
+        // Create session
+        let mut session = Session::new(&cmd);
+        let id = session.id;
+
+        // Determine working directory, worktree path, and branch name
+        let (cwd, worktree_path, branch) = if let Some(explicit_cwd) = cwd {
+            (Some(explicit_cwd), None, None)
+        } else if let Some(ref wt) = self.worktree {
+            match wt.create_worktree(branch_name.as_deref()) {
+                Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
+                Err(e) => {
+                    return Err(SessionError::Worktree(e));
+                }
+            }
+        } else {
+            (std::env::current_dir().ok(), None, None)
+        };
+
+        session.worktree_path.clone_from(&worktree_path);
+
+        // Build environment variables for hooks
+        let mut env = HashMap::new();
+        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
+        if let Some(ref socket_path) = self.socket_path {
+            env.insert(
+                "JINBA_SOCKET_PATH".to_string(),
+                socket_path.display().to_string(),
+            );
+        }
+
+        // Spawn PTY
+        let config = PtyConfig {
+            rows,
+            cols,
+            cmd,
+            args,
+            cwd,
+            env,
+        };
+
+        let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
+
+        session.status = SessionStatus::Running;
+
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+        let child = Arc::new(Mutex::new(Some(child)));
+
+        self.sessions.insert(
+            id,
+            SessionState {
+                session,
+                writer: Some(writer),
+                child: Arc::clone(&child),
+                shutdown_tx: Some(shutdown_tx),
+            },
+        );
+
+        let event_tx = self.event_tx.clone();
+        Self::reader_task(id, reader, event_tx, shutdown_rx, child);
+
+        // Emit created event with auto_input for TuiApp to handle
+        let _ = self
+            .event_tx
+            .send(SessionEvent::Created {
+                id,
+                branch,
+                auto_input,
+            })
             .await;
 
         Ok(id)
@@ -601,7 +750,11 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         // Emit created event
         let _ = self
             .event_tx
-            .send(SessionEvent::Created { id, branch })
+            .send(SessionEvent::Created {
+                id,
+                branch,
+                auto_input: Vec::new(),
+            })
             .await;
 
         Ok(id)
