@@ -389,10 +389,16 @@ impl TuiApp {
             KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 Some(AppAction::SelectNext)
             }
-            KeyCode::Enter | KeyCode::Char('m')
-                if key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                // Get selected index from action_select_state
+            KeyCode::Enter => {
+                if let AppState::ActionSelectPopup { ref choices, .. } = self.state
+                    && let Some(idx) = self.action_select_state.selected()
+                    && idx < choices.len()
+                {
+                    return Some(AppAction::SelectActionChoice { index: idx });
+                }
+                None
+            }
+            KeyCode::Char('m') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if let AppState::ActionSelectPopup { ref choices, .. } = self.state
                     && let Some(idx) = self.action_select_state.selected()
                     && idx < choices.len()
