@@ -204,6 +204,7 @@ pub struct SessionSnapshot {
 }
 
 /// TUI application
+#[allow(clippy::struct_excessive_bools)]
 pub struct TuiApp {
     /// Application state
     state: AppState,
@@ -239,7 +240,9 @@ pub struct TuiApp {
     should_quit: bool,
     /// Pending auto-input for newly created session
     pending_auto_input: Option<(SessionId, Vec<crate::session::AutoInputStep>)>,
-    /// When to send next auto-input step (None = send immediately)
+    /// Whether "Claude Code" has been detected in session output (ready for input)
+    auto_input_ready: bool,
+    /// When to send next auto-input step
     auto_input_next_at: Option<std::time::Instant>,
     /// Action select popup state
     action_select_state: ActionSelectPopupState,
@@ -274,6 +277,7 @@ impl TuiApp {
             scroll_offsets: HashMap::new(),
             should_quit: false,
             pending_auto_input: None,
+            auto_input_ready: false,
             auto_input_next_at: None,
             action_select_state: ActionSelectPopupState::new(),
             issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
@@ -861,14 +865,23 @@ impl TuiApp {
                     let prompt = prompt.clone();
 
                     // Create session with auto-input for /plan + prompt
+                    // Split text and Enter to avoid Claude Code interpreting \r as newline
                     let auto_input = vec![
                         crate::session::AutoInputStep {
-                            data: b"/plan\r".to_vec(),
-                            delay_ms: 1000, // Wait for session to stabilize
+                            data: b"/plan".to_vec(),
+                            delay_ms: 0, // Send immediately after ready
                         },
                         crate::session::AutoInputStep {
-                            data: format!("{prompt}\r").into_bytes(),
+                            data: b"\r".to_vec(),
+                            delay_ms: 50, // Enter after 50ms
+                        },
+                        crate::session::AutoInputStep {
+                            data: prompt.into_bytes(),
                             delay_ms: 500, // Wait for /plan to complete
+                        },
+                        crate::session::AutoInputStep {
+                            data: b"\r".to_vec(),
+                            delay_ms: 50, // Enter after 50ms
                         },
                     ];
 
@@ -1335,7 +1348,10 @@ impl TuiApp {
                 // Schedule auto-input if present
                 if !auto_input.is_empty() {
                     // Store auto-input to be processed by TUI event loop
+                    // Wait for "Claude Code" to appear before sending
                     self.pending_auto_input = Some((id, auto_input));
+                    self.auto_input_ready = false;
+                    self.auto_input_next_at = None;
                 }
 
                 // Create terminal buffer
@@ -1351,6 +1367,19 @@ impl TuiApp {
                 }
                 // Reset scroll on new output
                 self.scroll_offsets.insert(id, 0);
+
+                // Detect "Claude Code" for auto-input ready state
+                if let Some((session_id, _)) = &self.pending_auto_input
+                    && *session_id == id
+                    && !self.auto_input_ready
+                {
+                    const READY_MARKER: &[u8] = b"Claude Code";
+                    if data.windows(READY_MARKER.len()).any(|w| w == READY_MARKER) {
+                        self.auto_input_ready = true;
+                        self.auto_input_next_at =
+                            Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
+                    }
+                }
             }
             SessionEvent::TitleChanged { id, title } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
@@ -1495,6 +1524,7 @@ impl TuiApp {
 
     /// Process pending auto-input for newly created sessions.
     ///
+    /// Waits for "Claude Code" to appear in output before sending input.
     /// Sends input data to the PTY with configurable delays between steps.
     async fn process_pending_auto_input(&mut self) {
         use std::time::{Duration, Instant};
@@ -1504,7 +1534,12 @@ impl TuiApp {
             return;
         };
 
-        // Check if we're still waiting for delay
+        // Wait for "Claude Code" to appear (ready state)
+        if !self.auto_input_ready {
+            return;
+        }
+
+        // Check if we're still waiting for delay (100ms after ready, or between steps)
         if let Some(next_at) = self.auto_input_next_at
             && Instant::now() < next_at
         {
@@ -1515,6 +1550,7 @@ impl TuiApp {
         let Some(step) = steps.first().cloned() else {
             // No more steps, clear pending
             self.pending_auto_input = None;
+            self.auto_input_ready = false;
             self.auto_input_next_at = None;
             return;
         };
@@ -1534,6 +1570,7 @@ impl TuiApp {
         // Set up next delay or clear if done
         if steps.is_empty() {
             self.pending_auto_input = None;
+            self.auto_input_ready = false;
             self.auto_input_next_at = None;
         } else if let Some(next_step) = steps.first() {
             self.auto_input_next_at =
