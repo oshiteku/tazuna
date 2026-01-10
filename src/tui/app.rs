@@ -239,6 +239,8 @@ pub struct TuiApp {
     should_quit: bool,
     /// Pending auto-input for newly created session
     pending_auto_input: Option<(SessionId, Vec<crate::session::AutoInputStep>)>,
+    /// When to send next auto-input step (None = send immediately)
+    auto_input_next_at: Option<std::time::Instant>,
     /// Action select popup state
     action_select_state: ActionSelectPopupState,
     /// Throbber state for `IssueLoading` popup
@@ -272,6 +274,7 @@ impl TuiApp {
             scroll_offsets: HashMap::new(),
             should_quit: false,
             pending_auto_input: None,
+            auto_input_next_at: None,
             action_select_state: ActionSelectPopupState::new(),
             issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
         }
@@ -1474,6 +1477,54 @@ impl TuiApp {
         }
     }
 
+    /// Process pending auto-input for newly created sessions.
+    ///
+    /// Sends input data to the PTY with configurable delays between steps.
+    async fn process_pending_auto_input(&mut self) {
+        use std::time::{Duration, Instant};
+
+        // Check if we have pending auto-input
+        let Some((session_id, ref mut steps)) = self.pending_auto_input else {
+            return;
+        };
+
+        // Check if we're still waiting for delay
+        if let Some(next_at) = self.auto_input_next_at
+            && Instant::now() < next_at
+        {
+            return;
+        }
+
+        // Get the first step
+        let Some(step) = steps.first().cloned() else {
+            // No more steps, clear pending
+            self.pending_auto_input = None;
+            self.auto_input_next_at = None;
+            return;
+        };
+
+        // Send the input to PTY
+        let _ = self
+            .cmd_tx
+            .send(SessionCommand::SendInput {
+                id: session_id,
+                data: step.data,
+            })
+            .await;
+
+        // Remove the processed step
+        steps.remove(0);
+
+        // Set up next delay or clear if done
+        if steps.is_empty() {
+            self.pending_auto_input = None;
+            self.auto_input_next_at = None;
+        } else if let Some(next_step) = steps.first() {
+            self.auto_input_next_at =
+                Some(Instant::now() + Duration::from_millis(next_step.delay_ms));
+        }
+    }
+
     /// Render UI
     #[allow(clippy::too_many_lines)]
     pub fn render(&mut self, frame: &mut Frame) {
@@ -1664,6 +1715,9 @@ impl TuiApp {
             while let Ok(event) = event_rx.try_recv() {
                 self.handle_session_event(event);
             }
+
+            // Process pending auto-input
+            self.process_pending_auto_input().await;
 
             // Poll for crossterm events
             if poll(Duration::from_millis(16))? {
