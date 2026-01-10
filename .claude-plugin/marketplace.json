@@ -1,0 +1,23 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "jinba-plugins",
+  "owner": {
+    "name": "oshiteku",
+    "url": "https://github.com/oshiteku"
+  },
+  "metadata": {
+    "description": "Plugins for jinba multi-session manager",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "jinba",
+      "description": "Session hooks for jinba multi-session manager",
+      "version": "0.1.0",
+      "author": { "name": "oshiteku" },
+      "source": "./plugins/jinba",
+      "category": "productivity",
+      "tags": ["session", "hooks", "notification"]
+    }
+  ]
+}

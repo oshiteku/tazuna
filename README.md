@@ -15,15 +15,19 @@ jinba uses a Claude Code plugin for hooks integration (notifications, permission
 
 ### Installation
 
-1. Install the plugin:
+1. Add jinba marketplace:
    ```bash
-   claude /plugin install /path/to/jinba/plugin
+   claude plugin marketplace add oshiteku/jinba
    ```
 
-2. Verify installation:
+2. Install the plugin:
    ```bash
-   claude /plugin list
-   # Should show "jinba" in the list
+   claude plugin install jinba
+   ```
+
+3. Verify:
+   ```bash
+   claude plugin marketplace list
    ```
 
 ## Usage
