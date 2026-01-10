@@ -8,11 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot};
 
-use tracing::warn;
-
 use crate::config::PullStrategy;
 use crate::error::SessionError;
-use crate::hooks::configure_hooks;
 use crate::session::osc::OscParser;
 use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
 use crate::session::{Session, SessionId, SessionStatus};
@@ -464,13 +461,6 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         // Track worktree path for cleanup
         session.worktree_path.clone_from(&worktree_path);
 
-        // Configure hooks in worktree if available
-        if let Some(ref wt_path) = worktree_path
-            && let Err(e) = configure_hooks(wt_path)
-        {
-            warn!("Failed to configure hooks: {e}");
-        }
-
         // Build environment variables for hooks
         let mut env = HashMap::new();
         env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
@@ -562,11 +552,6 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
 
         // Track worktree path for cleanup
         session.worktree_path = Some(worktree_path.clone());
-
-        // Configure hooks in worktree
-        if let Err(e) = configure_hooks(&worktree_path) {
-            warn!("Failed to configure hooks: {e}");
-        }
 
         // Build environment variables for hooks
         let mut env = HashMap::new();

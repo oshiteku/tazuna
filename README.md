@@ -9,6 +9,27 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 - Claude Code hooks-based notifications
 - Tab/popup UI with ratatui
 
+## Plugin Setup
+
+jinba uses a Claude Code plugin for hooks integration (notifications, permission requests, etc.).
+
+### Installation
+
+1. Add jinba marketplace:
+   ```bash
+   claude plugin marketplace add oshiteku/jinba
+   ```
+
+2. Install the plugin:
+   ```bash
+   claude plugin install jinba
+   ```
+
+3. Verify:
+   ```bash
+   claude plugin marketplace list
+   ```
+
 ## Usage
 
 ### Key Bindings

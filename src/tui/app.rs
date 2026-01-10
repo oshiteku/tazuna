@@ -1855,6 +1855,32 @@ mod tests {
         assert_eq!(action, Some(AppAction::Scroll(3)));
     }
 
+    #[test]
+    fn test_mouse_drag_returns_none() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_mouse_moved_returns_none() {
+        let (mut app, _rx) = create_test_app();
+
+        let action = app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(action, None);
+    }
+
     // dispatch() tests
     #[tokio::test]
     async fn test_dispatch_switch_session() {
@@ -3020,5 +3046,65 @@ mod tests {
         let key = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
         let action = app.handle_key(key);
         assert_eq!(action, Some(AppAction::CloseSession { id: id_terminated }));
+    }
+
+    #[test]
+    fn test_session_section_unhandled_key() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.push(SessionSnapshot {
+            id: SessionId::new_v4(),
+            name: "test".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        // Unhandled key in session section
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_worktree_section_up_key() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch-1",
+            PathBuf::from("/path/1"),
+            GitWorktreeStatus::default(),
+        ));
+        app.worktrees.push(WorktreeItem::new(
+            "branch-2",
+            PathBuf::from("/path/2"),
+            GitWorktreeStatus::default(),
+        ));
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(1));
+
+        // Up key in worktree section
+        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectPrev));
+    }
+
+    #[test]
+    fn test_worktree_section_unhandled_key() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch-1",
+            PathBuf::from("/path/1"),
+            GitWorktreeStatus::default(),
+        ));
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(0));
+
+        // Unhandled key in worktree section
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
     }
 }
