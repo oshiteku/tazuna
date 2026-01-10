@@ -13,6 +13,38 @@ use crate::error::GitHubError;
 pub use action::{ActionChoice, ActionType, build_prompt, generate_choices};
 pub use issue::{GitHubIssue, GitHubLabel, IssueState, fetch_issue, fetch_issue_list};
 
+/// Run command and parse JSON output
+async fn run_command<T: serde::de::DeserializeOwned>(
+    cmd: &str,
+    args: &[&str],
+    context: &str,
+) -> Result<T, GitHubError> {
+    use tokio::process::Command;
+
+    let output =
+        Command::new(cmd)
+            .args(args)
+            .output()
+            .await
+            .map_err(|e| GitHubError::CommandFailed {
+                command: context.to_string(),
+                source: e,
+            })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitHubError::CommandFailed {
+            command: context.to_string(),
+            source: std::io::Error::other(stderr.to_string()),
+        });
+    }
+
+    serde_json::from_slice(&output.stdout).map_err(|e| GitHubError::ParseFailed {
+        context: context.to_string(),
+        message: e.to_string(),
+    })
+}
+
 /// Trait for GitHub operations (enables mocking in tests)
 pub trait GitHubClient: Send + Sync {
     /// Fetch list of open issues
@@ -232,34 +264,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mock_client_with_error() {
-        let client = MockGitHubClient::new().with_error("simulated error");
-
-        let result = client.fetch_issues().await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn mock_client_fetch_issue_with_error() {
-        let client = MockGitHubClient::new().with_error("fetch issue error");
-
-        let result = client.fetch_issue(42).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn mock_client_generate_choices_with_error() {
-        let client = MockGitHubClient::new().with_error("generate choices error");
-
+    async fn mock_client_error_propagation() {
+        // Each with_error() call returns error on next client method
         let issue = GitHubIssue {
             number: 1,
-            title: "Test".to_string(),
+            title: "T".to_string(),
             body: String::new(),
             labels: vec![],
             state: IssueState::Open,
         };
 
-        let result = client.generate_choices(&issue).await;
-        assert!(result.is_err());
+        // fetch_issues error
+        let c1 = MockGitHubClient::new().with_error("e1");
+        assert!(c1.fetch_issues().await.is_err());
+
+        // fetch_issue error
+        let c2 = MockGitHubClient::new().with_error("e2");
+        assert!(c2.fetch_issue(1).await.is_err());
+
+        // generate_choices error
+        let c3 = MockGitHubClient::new().with_error("e3");
+        assert!(c3.generate_choices(&issue).await.is_err());
     }
 }
