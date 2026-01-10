@@ -20,7 +20,7 @@ use crate::error::SessionError;
 use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
-    ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, SessionTerminatedPopup,
+    ConfirmQuitPopup, ErrorPopup, IssueItem, PopupSection, SessionItem, SessionTerminatedPopup,
     WorkspacePopup, WorkspacePopupState, WorktreeItem, WorktreeLoadingState, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
@@ -164,10 +164,12 @@ pub struct TuiApp {
     size: (u16, u16),
     /// Maximum sessions
     max_sessions: usize,
-    /// Workspace popup state (combined sessions + worktrees)
+    /// Workspace popup state (combined sessions + worktrees + issues)
     popup_state: WorkspacePopupState,
     /// Cached worktree list (refreshed on popup open)
     worktrees: Vec<WorktreeItem>,
+    /// Cached GitHub issues list
+    issues: Vec<IssueItem>,
     /// Confirm quit popup state
     quit_selected_yes: bool,
     /// Notification count (placeholder for hooks integration)
@@ -201,6 +203,7 @@ impl TuiApp {
             max_sessions,
             popup_state: WorkspacePopupState::new(),
             worktrees: Vec::new(),
+            issues: Vec::new(),
             quit_selected_yes: false,
             notifications: 0,
             terminal_bell,
@@ -388,6 +391,18 @@ impl TuiApp {
             PopupSection::BranchInput => self.handle_key_branch_input(key),
             PopupSection::Sessions => self.handle_key_session_section(key),
             PopupSection::Worktrees => self.handle_key_worktree_section(key),
+            PopupSection::Issues => self.handle_key_issue_section(key),
+        }
+    }
+
+    /// Handle key event in issues section
+    #[allow(clippy::unused_self)]
+    fn handle_key_issue_section(&mut self, key: KeyEvent) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Up => Some(AppAction::SelectPrev),
+            KeyCode::Down => Some(AppAction::SelectNext),
+            // Enter on issue will be handled in Phase 6 (start issue work flow)
+            _ => None,
         }
     }
 
@@ -471,6 +486,8 @@ impl TuiApp {
             PopupSection::Worktrees => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
                 path: w.path.clone(),
             }),
+            // Issue selection will be handled in Phase 6
+            PopupSection::Issues => None,
         }
     }
 
@@ -866,6 +883,14 @@ impl TuiApp {
                 let next = (current + 1) % self.worktrees.len();
                 self.popup_state.worktree_list.select(Some(next));
             }
+            PopupSection::Issues => {
+                if self.issues.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.issue_list.selected().unwrap_or(0);
+                let next = (current + 1) % self.issues.len();
+                self.popup_state.issue_list.select(Some(next));
+            }
             PopupSection::BranchInput => {}
         }
     }
@@ -896,46 +921,70 @@ impl TuiApp {
                 };
                 self.popup_state.worktree_list.select(Some(prev));
             }
+            PopupSection::Issues => {
+                if self.issues.is_empty() {
+                    return;
+                }
+                let current = self.popup_state.issue_list.selected().unwrap_or(0);
+                let prev = if current == 0 {
+                    self.issues.len() - 1
+                } else {
+                    current - 1
+                };
+                self.popup_state.issue_list.select(Some(prev));
+            }
             PopupSection::BranchInput => {}
         }
     }
 
     /// Cross-section navigation: next item
     ///
-    /// Cycle: `BranchInput` → `Sessions[0..n-1]` → `Worktrees[0..m-1]` → `BranchInput`
+    /// Cycle: `BranchInput` → `Sessions[0..n-1]` → `Worktrees[0..m-1]` → `Issues[0..k-1]` → `BranchInput`
     fn cross_section_next(&mut self) {
         match self.popup_state.section {
             PopupSection::BranchInput => {
-                // BranchInput → Sessions[0] (or Worktrees[0] if no sessions)
+                // BranchInput → Sessions[0] (or next non-empty section)
                 if !self.sessions.is_empty() {
                     self.popup_state.section = PopupSection::Sessions;
                     self.popup_state.session_list.select(Some(0));
                 } else if !self.worktrees.is_empty() {
                     self.popup_state.section = PopupSection::Worktrees;
                     self.popup_state.worktree_list.select(Some(0));
+                } else if !self.issues.is_empty() {
+                    self.popup_state.section = PopupSection::Issues;
+                    self.popup_state.issue_list.select(Some(0));
                 }
             }
             PopupSection::Sessions => {
                 let current = self.popup_state.session_list.selected().unwrap_or(0);
                 if current + 1 < self.sessions.len() {
-                    // More sessions: advance
                     self.popup_state.session_list.select(Some(current + 1));
                 } else if !self.worktrees.is_empty() {
-                    // Sessions exhausted → Worktrees[0]
                     self.popup_state.section = PopupSection::Worktrees;
                     self.popup_state.worktree_list.select(Some(0));
+                } else if !self.issues.is_empty() {
+                    self.popup_state.section = PopupSection::Issues;
+                    self.popup_state.issue_list.select(Some(0));
                 } else {
-                    // No worktrees → wrap to BranchInput
                     self.popup_state.section = PopupSection::BranchInput;
                 }
             }
             PopupSection::Worktrees => {
                 let current = self.popup_state.worktree_list.selected().unwrap_or(0);
                 if current + 1 < self.worktrees.len() {
-                    // More worktrees: advance
                     self.popup_state.worktree_list.select(Some(current + 1));
+                } else if !self.issues.is_empty() {
+                    self.popup_state.section = PopupSection::Issues;
+                    self.popup_state.issue_list.select(Some(0));
                 } else {
-                    // Worktrees exhausted → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
+            PopupSection::Issues => {
+                let current = self.popup_state.issue_list.selected().unwrap_or(0);
+                if current + 1 < self.issues.len() {
+                    self.popup_state.issue_list.select(Some(current + 1));
+                } else {
                     self.popup_state.section = PopupSection::BranchInput;
                 }
             }
@@ -944,12 +993,17 @@ impl TuiApp {
 
     /// Cross-section navigation: previous item
     ///
-    /// Cycle: `BranchInput` → `Worktrees[m-1..0]` → `Sessions[n-1..0]` → `BranchInput`
+    /// Cycle: `BranchInput` → `Issues[k-1..0]` → `Worktrees[m-1..0]` → `Sessions[n-1..0]` → `BranchInput`
     fn cross_section_prev(&mut self) {
         match self.popup_state.section {
             PopupSection::BranchInput => {
-                // BranchInput → Worktrees[last] (or Sessions[last] if no worktrees)
-                if !self.worktrees.is_empty() {
+                // BranchInput → Issues[last] (or previous non-empty section)
+                if !self.issues.is_empty() {
+                    self.popup_state.section = PopupSection::Issues;
+                    self.popup_state
+                        .issue_list
+                        .select(Some(self.issues.len() - 1));
+                } else if !self.worktrees.is_empty() {
                     self.popup_state.section = PopupSection::Worktrees;
                     self.popup_state
                         .worktree_list
@@ -964,26 +1018,39 @@ impl TuiApp {
             PopupSection::Sessions => {
                 let current = self.popup_state.session_list.selected().unwrap_or(0);
                 if current > 0 {
-                    // More sessions backward: decrement
                     self.popup_state.session_list.select(Some(current - 1));
                 } else {
-                    // Sessions[0] → wrap to BranchInput
                     self.popup_state.section = PopupSection::BranchInput;
                 }
             }
             PopupSection::Worktrees => {
                 let current = self.popup_state.worktree_list.selected().unwrap_or(0);
                 if current > 0 {
-                    // More worktrees backward: decrement
                     self.popup_state.worktree_list.select(Some(current - 1));
                 } else if !self.sessions.is_empty() {
-                    // Worktrees[0] → Sessions[last]
                     self.popup_state.section = PopupSection::Sessions;
                     self.popup_state
                         .session_list
                         .select(Some(self.sessions.len() - 1));
                 } else {
-                    // No sessions → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
+            PopupSection::Issues => {
+                let current = self.popup_state.issue_list.selected().unwrap_or(0);
+                if current > 0 {
+                    self.popup_state.issue_list.select(Some(current - 1));
+                } else if !self.worktrees.is_empty() {
+                    self.popup_state.section = PopupSection::Worktrees;
+                    self.popup_state
+                        .worktree_list
+                        .select(Some(self.worktrees.len() - 1));
+                } else if !self.sessions.is_empty() {
+                    self.popup_state.section = PopupSection::Sessions;
+                    self.popup_state
+                        .session_list
+                        .select(Some(self.sessions.len() - 1));
+                } else {
                     self.popup_state.section = PopupSection::BranchInput;
                 }
             }
@@ -1167,8 +1234,19 @@ impl TuiApp {
                 let input = self.popup_state.input.clone();
                 let cursor = self.popup_state.cursor;
                 let section = self.popup_state.section;
-                let popup =
-                    WorkspacePopup::new(&session_items, &worktrees, &input, cursor, section);
+                let issues: Vec<_> = self
+                    .issues
+                    .iter()
+                    .map(|i| IssueItem::new(i.number, &i.title, &i.labels))
+                    .collect();
+                let popup = WorkspacePopup::new(
+                    &session_items,
+                    &worktrees,
+                    &issues,
+                    &input,
+                    cursor,
+                    section,
+                );
                 frame.render_stateful_widget(popup, popup_area, &mut self.popup_state);
             }
             AppState::ConfirmQuit => {

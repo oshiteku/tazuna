@@ -28,6 +28,10 @@ pub enum WorktreeLoadingState {
     Pulling { path: PathBuf },
     /// Deleting a worktree
     Deleting { path: PathBuf },
+    /// Fetching GitHub issues
+    FetchingIssues,
+    /// Generating action choices for an issue
+    GeneratingActions { issue_number: u32 },
 }
 
 /// Section focus within combined workspace popup
@@ -40,6 +44,8 @@ pub enum PopupSection {
     Sessions,
     /// Available worktrees list
     Worktrees,
+    /// GitHub issues list
+    Issues,
 }
 
 impl PopupSection {
@@ -49,7 +55,8 @@ impl PopupSection {
         match self {
             Self::BranchInput => Self::Sessions,
             Self::Sessions => Self::Worktrees,
-            Self::Worktrees => Self::BranchInput,
+            Self::Worktrees => Self::Issues,
+            Self::Issues => Self::BranchInput,
         }
     }
 
@@ -57,9 +64,10 @@ impl PopupSection {
     #[must_use]
     pub fn prev(self) -> Self {
         match self {
-            Self::BranchInput => Self::Worktrees,
+            Self::BranchInput => Self::Issues,
             Self::Sessions => Self::BranchInput,
             Self::Worktrees => Self::Sessions,
+            Self::Issues => Self::Worktrees,
         }
     }
 }
@@ -141,6 +149,29 @@ impl WorktreeItem {
     }
 }
 
+/// Issue item for popup display
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueItem {
+    /// Issue number
+    pub number: u32,
+    /// Issue title
+    pub title: String,
+    /// Labels (comma-separated for display)
+    pub labels: String,
+}
+
+impl IssueItem {
+    /// Create new issue item
+    #[must_use]
+    pub fn new(number: u32, title: impl Into<String>, labels: impl Into<String>) -> Self {
+        Self {
+            number,
+            title: title.into(),
+            labels: labels.into(),
+        }
+    }
+}
+
 /// Combined workspace popup state
 #[derive(Debug, Default)]
 pub struct WorkspacePopupState {
@@ -154,6 +185,8 @@ pub struct WorkspacePopupState {
     pub session_list: ListState,
     /// Worktree list selection
     pub worktree_list: ListState,
+    /// Issue list selection
+    pub issue_list: ListState,
     /// Loading state for async operations
     pub loading: WorktreeLoadingState,
     /// Spinner animation state
@@ -247,6 +280,8 @@ impl WorkspacePopupState {
             WorktreeLoadingState::Fetching => "Fetching...",
             WorktreeLoadingState::Pulling { .. } => "Pulling...",
             WorktreeLoadingState::Deleting { .. } => "Deleting...",
+            WorktreeLoadingState::FetchingIssues => "Loading issues...",
+            WorktreeLoadingState::GeneratingActions { .. } => "Generating actions...",
         }
     }
 }
@@ -580,12 +615,14 @@ impl Widget for SessionTerminatedPopup<'_> {
     }
 }
 
-/// Combined workspace popup widget (sessions + worktrees + branch input)
+/// Combined workspace popup widget (sessions + worktrees + issues + branch input)
 pub struct WorkspacePopup<'a> {
     /// Active sessions
     sessions: &'a [SessionItem],
     /// Available worktrees
     worktrees: &'a [WorktreeItem],
+    /// GitHub issues
+    issues: &'a [IssueItem],
     /// Branch name input
     input: &'a str,
     /// Cursor position in input
@@ -600,6 +637,7 @@ impl<'a> WorkspacePopup<'a> {
     pub fn new(
         sessions: &'a [SessionItem],
         worktrees: &'a [WorktreeItem],
+        issues: &'a [IssueItem],
         input: &'a str,
         cursor: usize,
         section: PopupSection,
@@ -607,6 +645,7 @@ impl<'a> WorkspacePopup<'a> {
         Self {
             sessions,
             worktrees,
+            issues,
             input,
             cursor,
             section,
@@ -739,6 +778,47 @@ impl<'a> WorkspacePopup<'a> {
 
         StatefulWidget::render(list, area, buf, state);
     }
+
+    fn render_issues_section(&self, area: Rect, buf: &mut Buffer, state: &mut ListState) {
+        let is_focused = matches!(self.section, PopupSection::Issues);
+        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
+
+        let items: Vec<ListItem> = self
+            .issues
+            .iter()
+            .map(|issue| {
+                let number = Span::styled(
+                    format!("#{} ", issue.number),
+                    Style::default().fg(Color::Yellow),
+                );
+                let title = Span::raw(&issue.title);
+                let mut spans = vec![number, title];
+                if !issue.labels.is_empty() {
+                    spans.push(Span::styled(
+                        format!(" [{}]", issue.labels),
+                        Style::default().fg(Color::Magenta),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title("Issues (Enter: start work)")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(border_color)),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> ");
+
+        StatefulWidget::render(list, area, buf, state);
+    }
 }
 
 impl StatefulWidget for WorkspacePopup<'_> {
@@ -750,20 +830,22 @@ impl StatefulWidget for WorkspacePopup<'_> {
         // Clear background
         Clear.render(area, buf);
 
-        // Calculate layout: Input(3) | Sessions(40%) | Worktrees(remaining) | Spinner(1 if loading)
+        // Calculate layout: Input(3) | Sessions(30%) | Worktrees(25%) | Issues(25%) | Spinner(1 if loading)
         let has_spinner = state.is_loading();
         let constraints = if has_spinner {
             vec![
                 Constraint::Length(3),      // Input
-                Constraint::Percentage(40), // Sessions
-                Constraint::Min(4),         // Worktrees
+                Constraint::Percentage(30), // Sessions
+                Constraint::Percentage(25), // Worktrees
+                Constraint::Min(4),         // Issues
                 Constraint::Length(1),      // Spinner
             ]
         } else {
             vec![
                 Constraint::Length(3),      // Input
-                Constraint::Percentage(40), // Sessions
-                Constraint::Min(5),         // Worktrees
+                Constraint::Percentage(30), // Sessions
+                Constraint::Percentage(25), // Worktrees
+                Constraint::Min(5),         // Issues
             ]
         };
 
@@ -775,6 +857,7 @@ impl StatefulWidget for WorkspacePopup<'_> {
         self.render_input_section(chunks[0], buf);
         self.render_sessions_section(chunks[1], buf, &mut state.session_list);
         self.render_worktrees_section(chunks[2], buf, &mut state.worktree_list);
+        self.render_issues_section(chunks[3], buf, &mut state.issue_list);
 
         // Render spinner if loading
         if has_spinner {
@@ -783,7 +866,7 @@ impl StatefulWidget for WorkspacePopup<'_> {
                 .style(Style::default().fg(Color::Cyan))
                 .throbber_style(Style::default().fg(Color::Yellow))
                 .use_type(WhichUse::Spin);
-            StatefulWidget::render(throbber, chunks[3], buf, &mut state.throbber_state);
+            StatefulWidget::render(throbber, chunks[4], buf, &mut state.throbber_state);
         }
     }
 }
@@ -920,14 +1003,16 @@ mod tests {
     fn popup_section_next_cycles() {
         assert_eq!(PopupSection::BranchInput.next(), PopupSection::Sessions);
         assert_eq!(PopupSection::Sessions.next(), PopupSection::Worktrees);
-        assert_eq!(PopupSection::Worktrees.next(), PopupSection::BranchInput);
+        assert_eq!(PopupSection::Worktrees.next(), PopupSection::Issues);
+        assert_eq!(PopupSection::Issues.next(), PopupSection::BranchInput);
     }
 
     #[test]
     fn popup_section_prev_cycles() {
-        assert_eq!(PopupSection::BranchInput.prev(), PopupSection::Worktrees);
+        assert_eq!(PopupSection::BranchInput.prev(), PopupSection::Issues);
         assert_eq!(PopupSection::Sessions.prev(), PopupSection::BranchInput);
         assert_eq!(PopupSection::Worktrees.prev(), PopupSection::Sessions);
+        assert_eq!(PopupSection::Issues.prev(), PopupSection::Worktrees);
     }
 
     // WorktreeItem tests
@@ -1024,7 +1109,13 @@ mod tests {
         assert_eq!(state.section, PopupSection::Worktrees);
 
         state.next_section();
+        assert_eq!(state.section, PopupSection::Issues);
+
+        state.next_section();
         assert_eq!(state.section, PopupSection::BranchInput);
+
+        state.prev_section();
+        assert_eq!(state.section, PopupSection::Issues);
 
         state.prev_section();
         assert_eq!(state.section, PopupSection::Worktrees);
@@ -1126,7 +1217,8 @@ mod tests {
     fn workspace_popup_renders_empty() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1146,7 +1238,7 @@ mod tests {
             SessionItem::new("session-2", StatusIndicator::Terminated),
         ];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1167,7 +1259,7 @@ mod tests {
                 .branch(Some("bugfix/issue".to_string())),
         ];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1203,7 +1295,7 @@ mod tests {
                 },
             ),
         ];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Worktrees);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1228,6 +1320,7 @@ mod tests {
         let popup = WorkspacePopup::new(
             &sessions,
             &worktrees,
+            &[],
             "feature/",
             8,
             PopupSection::BranchInput,
@@ -1249,19 +1342,20 @@ mod tests {
         let area = Rect::new(0, 0, 60, 20);
 
         // BranchInput focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
 
         // Sessions focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
 
         // Worktrees focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Worktrees);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
@@ -1483,7 +1577,8 @@ mod tests {
     fn workspace_popup_renders_with_spinner_when_loading() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1499,7 +1594,8 @@ mod tests {
     fn workspace_popup_renders_pulling_spinner() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1517,7 +1613,8 @@ mod tests {
     fn workspace_popup_renders_deleting_spinner() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();

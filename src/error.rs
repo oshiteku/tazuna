@@ -169,6 +169,29 @@ pub enum NotificationError {
     WebhookFailed(#[source] reqwest::Error),
 }
 
+/// GitHub-related errors
+#[derive(Debug, Error)]
+pub enum GitHubError {
+    /// Command execution failure
+    #[error("{command} failed: {source}")]
+    CommandFailed {
+        /// Command that failed
+        command: String,
+        /// Underlying IO error
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// Parse failure
+    #[error("failed to parse {context}: {message}")]
+    ParseFailed {
+        /// Context of what was being parsed
+        context: String,
+        /// Error message
+        message: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +327,25 @@ mod tests {
                 .contains("socket in use by another jinba instance")
         );
         assert!(err.to_string().contains("/tmp/1234.sock"));
+    }
+
+    #[test]
+    fn github_error_command_failed_display() {
+        let err = GitHubError::CommandFailed {
+            command: "gh issue list".to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "not found"),
+        };
+        assert!(err.to_string().contains("gh issue list"));
+        assert!(err.to_string().contains("failed"));
+    }
+
+    #[test]
+    fn github_error_parse_failed_display() {
+        let err = GitHubError::ParseFailed {
+            context: "issue #22".to_string(),
+            message: "invalid JSON".to_string(),
+        };
+        assert!(err.to_string().contains("issue #22"));
+        assert!(err.to_string().contains("invalid JSON"));
     }
 }

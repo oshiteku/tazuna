@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod config;
 pub mod error;
+pub mod github;
 pub mod hooks;
 pub mod notification;
 pub mod session;
@@ -14,7 +15,12 @@ pub mod worktree;
 
 pub use cli::{Cli, Commands};
 pub use config::Config;
-pub use error::{ConfigError, HooksError, NotificationError, SessionError, WorktreeError};
+pub use error::{
+    ConfigError, GitHubError, HooksError, NotificationError, SessionError, WorktreeError,
+};
+pub use github::{
+    ActionChoice, ActionType, GitHubIssue, fetch_issue, fetch_issue_list, generate_choices,
+};
 pub use hooks::{
     HookEvent, HookEventType, HooksClient, HooksServer, current_socket_path, default_socket_path,
     socket_path_for_pid,
