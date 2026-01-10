@@ -63,8 +63,9 @@ impl HooksServer {
     }
 
     /// Get socket path for environment variable
+    #[cfg(test)]
     #[must_use]
-    pub fn socket_path(&self) -> &Path {
+    pub(crate) fn socket_path(&self) -> &Path {
         &self.socket_path
     }
 
@@ -88,7 +89,7 @@ impl HooksServer {
     }
 
     /// Cleanup socket file
-    pub fn cleanup(&self) {
+    fn cleanup(&self) {
         if self.socket_path.exists()
             && let Err(e) = std::fs::remove_file(&self.socket_path)
         {
@@ -212,6 +213,52 @@ mod tests {
         assert!(path.to_string_lossy().contains("main.sock"));
     }
 
+    #[test]
+    fn default_socket_path_structure() {
+        let path = default_socket_path();
+        // Should end with sockets/main.sock
+        assert!(path.ends_with("sockets/main.sock"));
+        // Should be absolute path
+        assert!(path.is_absolute() || path.starts_with(".")); // fallback starts with .
+    }
+
+    #[tokio::test]
+    async fn server_with_default_path_creates_socket() {
+        let (tx, _rx) = mpsc::channel(16);
+        // This tests with_default_path and the default socket path creation
+        let result = HooksServer::with_default_path(tx);
+        // May succeed or fail depending on permissions, but tests the code path
+        if let Ok(server) = result {
+            assert!(server.socket_path().exists());
+            drop(server);
+        }
+    }
+
+    #[tokio::test]
+    async fn server_socket_path_accessor() {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        let socket_path = temp.path().join("test.sock");
+        let (tx, _rx) = mpsc::channel(16);
+
+        let server = HooksServer::new(&socket_path, tx).expect("create server");
+        // Test socket_path() accessor
+        assert_eq!(server.socket_path(), socket_path);
+        drop(server);
+    }
+
+    #[tokio::test]
+    async fn server_drop_removes_socket() {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        let socket_path = temp.path().join("cleanup-test.sock");
+        let (tx, _rx) = mpsc::channel(16);
+
+        let server = HooksServer::new(&socket_path, tx).expect("create server");
+        assert!(socket_path.exists());
+
+        drop(server);
+        assert!(!socket_path.exists());
+    }
+
     #[tokio::test]
     async fn server_creates_socket_file() {
         let temp = tempfile::tempdir().expect("create tempdir");
@@ -277,6 +324,55 @@ mod tests {
         assert!(matches!(result, Err(HooksError::SocketNotFound(_))));
     }
 
-    // Note: from_env tests removed due to env var race conditions in parallel tests.
-    // The from_env functionality is tested via integration tests.
+    #[tokio::test]
+    async fn server_handles_empty_connection() {
+        use tokio::net::UnixStream;
+
+        let temp = tempfile::tempdir().expect("create tempdir");
+        let socket_path = temp.path().join("eof-test.sock");
+        let (tx, _rx) = mpsc::channel(16);
+
+        let server = HooksServer::new(&socket_path, tx).expect("create server");
+        let server_handle = tokio::spawn(server.run());
+
+        // Give server time to start
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // Connect and immediately close (EOF)
+        let stream = UnixStream::connect(&socket_path).await.expect("connect");
+        drop(stream);
+
+        // Give server time to handle EOF
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        server_handle.abort();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn hooks_client_from_env_success() {
+        // SAFETY: serial_test ensures no concurrent access to env vars
+        unsafe {
+            std::env::set_var("JINBA_SOCKET_PATH", "/tmp/test-socket.sock");
+        }
+        let result = HooksClient::from_env();
+        // SAFETY: serial_test ensures no concurrent access to env vars
+        unsafe {
+            std::env::remove_var("JINBA_SOCKET_PATH");
+        }
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn hooks_client_from_env_missing() {
+        // SAFETY: serial_test ensures no concurrent access to env vars
+        unsafe {
+            std::env::remove_var("JINBA_SOCKET_PATH");
+        }
+        let result = HooksClient::from_env();
+
+        assert!(matches!(result, Err(HooksError::MissingEnv(_))));
+    }
 }

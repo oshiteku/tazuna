@@ -37,8 +37,9 @@ impl WebhookNotifier {
     }
 
     /// Create with custom client (for testing)
+    #[cfg(test)]
     #[must_use]
-    pub fn with_client(client: reqwest::Client, url: String) -> Self {
+    pub(crate) fn with_client(client: reqwest::Client, url: String) -> Self {
         Self { client, url }
     }
 
@@ -93,8 +94,9 @@ impl WebhookNotifier {
     }
 
     /// Get the configured URL
+    #[cfg(test)]
     #[must_use]
-    pub fn url(&self) -> &str {
+    pub(crate) fn url(&self) -> &str {
         &self.url
     }
 }
@@ -157,5 +159,57 @@ mod tests {
         };
         let notifier = WebhookNotifier::new(&config);
         assert_eq!(notifier.url(), "https://hooks.example.com/webhook");
+    }
+
+    #[test]
+    fn with_client_constructor() {
+        let client = reqwest::Client::new();
+        let notifier = WebhookNotifier::with_client(client, "http://test.local".to_string());
+        assert_eq!(notifier.url(), "http://test.local");
+    }
+
+    #[tokio::test]
+    async fn send_success() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/webhook"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&mock_server)
+            .await;
+
+        let notifier =
+            WebhookNotifier::with_client(reqwest::Client::new(), format!("{}/webhook", mock_server.uri()));
+
+        let event = test_event(test_session_id());
+        let result = notifier.send(&event, "test-session").await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn send_failure_response_still_ok() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/webhook"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock_server)
+            .await;
+
+        let notifier =
+            WebhookNotifier::with_client(reqwest::Client::new(), format!("{}/webhook", mock_server.uri()));
+
+        let event = test_event(test_session_id());
+        // Note: send() returns Ok even on non-2xx responses (logs error internally)
+        let result = notifier.send(&event, "test-session").await;
+
+        assert!(result.is_ok());
     }
 }

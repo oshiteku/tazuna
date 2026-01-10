@@ -134,7 +134,7 @@ impl Config {
     }
 
     /// Load config from specified path
-    pub fn load_from(path: &PathBuf) -> Result<Self, ConfigError> {
+    pub(crate) fn load_from(path: &PathBuf) -> Result<Self, ConfigError> {
         if !path.exists() {
             return Ok(Self::default());
         }
@@ -355,5 +355,28 @@ mod tests {
 
         let config = Config::load_from(&config_path).expect("load config");
         assert_eq!(config.session.max_sessions, 15);
+    }
+
+    #[test]
+    fn load_from_unreadable_path() {
+        // Create a directory instead of a file to trigger read error
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let config_path = temp.path().join("config.toml");
+        std::fs::create_dir(&config_path).expect("create dir as file");
+
+        let result = Config::load_from(&config_path);
+        assert!(result.is_err());
+        assert!(matches!(
+            result.expect_err("should be read error"),
+            ConfigError::ReadFailed { .. }
+        ));
+    }
+
+    #[test]
+    fn load_returns_default_when_no_config() {
+        // Config::load() uses default_path which likely doesn't exist in test env
+        // This should return default config without error
+        let config = Config::load().expect("load should succeed with default");
+        assert_eq!(config.session.max_sessions, 10);
     }
 }

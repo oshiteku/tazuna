@@ -50,7 +50,8 @@ impl NotificationManager {
     }
 
     /// Set channel for status updates to TUI
-    pub fn set_status_channel(&mut self, tx: mpsc::Sender<NotificationStatus>) {
+    #[cfg(test)]
+    pub(crate) fn set_status_channel(&mut self, tx: mpsc::Sender<NotificationStatus>) {
         self.status_tx = Some(tx);
     }
 
@@ -101,14 +102,16 @@ impl NotificationManager {
     }
 
     /// Clear pending notifications
-    pub async fn clear_pending(&mut self) {
+    #[cfg(test)]
+    pub(crate) async fn clear_pending(&mut self) {
         self.status.pending_count = 0;
         self.status.last_attention_event = None;
         self.send_status_update().await;
     }
 
     /// Acknowledge one pending notification
-    pub async fn acknowledge_one(&mut self) {
+    #[cfg(test)]
+    pub(crate) async fn acknowledge_one(&mut self) {
         if self.status.pending_count > 0 {
             self.status.pending_count -= 1;
             if self.status.pending_count == 0 {
@@ -267,5 +270,33 @@ mod tests {
 
         manager.unregister_session(&session_id);
         assert!(!manager.session_names.contains_key(&session_id));
+    }
+
+    #[test]
+    fn new_with_webhook_enabled() {
+        let config = NotificationConfig {
+            terminal_bell: false,
+            webhook: WebhookConfig {
+                enabled: true,
+                url: "http://example.com/webhook".to_string(),
+            },
+        };
+        let manager = NotificationManager::new(config);
+        // Webhook should be Some when enabled
+        assert!(manager.webhook.is_some());
+    }
+
+    #[test]
+    fn new_with_webhook_disabled() {
+        let config = NotificationConfig {
+            terminal_bell: false,
+            webhook: WebhookConfig {
+                enabled: false,
+                url: String::new(),
+            },
+        };
+        let manager = NotificationManager::new(config);
+        // Webhook should be None when disabled
+        assert!(manager.webhook.is_none());
     }
 }
