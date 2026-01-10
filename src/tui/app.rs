@@ -120,6 +120,10 @@ pub enum AppAction {
     PrevPopupSection,
     /// Dismiss error popup
     DismissError,
+    /// Cross-section navigation: next item (wraps `BranchInput` → `Sessions` → `Worktrees`)
+    CrossSectionNext,
+    /// Cross-section navigation: previous item (reverse wrap)
+    CrossSectionPrev,
 }
 
 /// Session snapshot for display
@@ -326,10 +330,16 @@ impl TuiApp {
             _ => {}
         }
 
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && let KeyCode::Char('q') = key.code
-        {
-            return Some(AppAction::ShowConfirmQuit);
+        // Emacs-style navigation (Ctrl-g/n/p/m)
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('g') => return Some(AppAction::HidePopup),
+                KeyCode::Char('n') => return Some(AppAction::CrossSectionNext),
+                KeyCode::Char('p') => return Some(AppAction::CrossSectionPrev),
+                KeyCode::Char('m') => return self.handle_enter_for_section(),
+                KeyCode::Char('q') => return Some(AppAction::ShowConfirmQuit),
+                _ => {}
+            }
         }
 
         // Section-specific keys
@@ -389,6 +399,25 @@ impl TuiApp {
             .worktree_list
             .selected()
             .and_then(|idx| self.worktrees.get(idx))
+    }
+
+    /// Handle Enter for current popup section (Ctrl-m dispatch)
+    fn handle_enter_for_section(&self) -> Option<AppAction> {
+        match self.popup_state.section {
+            PopupSection::BranchInput => {
+                if self.popup_state.input.is_empty() {
+                    None
+                } else {
+                    Some(AppAction::CreateSessionWithBranch(
+                        self.popup_state.input.clone(),
+                    ))
+                }
+            }
+            PopupSection::Sessions => Some(AppAction::ConfirmSelection),
+            PopupSection::Worktrees => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
+                path: w.path.clone(),
+            }),
+        }
     }
 
     #[allow(clippy::unused_self)]
@@ -547,6 +576,12 @@ impl TuiApp {
                         PreviousState::WorkspacePopup => AppState::WorkspacePopup,
                     };
                 }
+            }
+            AppAction::CrossSectionNext => {
+                self.cross_section_next();
+            }
+            AppAction::CrossSectionPrev => {
+                self.cross_section_prev();
             }
         }
         Ok(())
@@ -761,6 +796,96 @@ impl TuiApp {
                 self.popup_state.worktree_list.select(Some(prev));
             }
             PopupSection::BranchInput => {}
+        }
+    }
+
+    /// Cross-section navigation: next item
+    ///
+    /// Cycle: `BranchInput` → `Sessions[0..n-1]` → `Worktrees[0..m-1]` → `BranchInput`
+    fn cross_section_next(&mut self) {
+        match self.popup_state.section {
+            PopupSection::BranchInput => {
+                // BranchInput → Sessions[0] (or Worktrees[0] if no sessions)
+                if !self.sessions.is_empty() {
+                    self.popup_state.section = PopupSection::Sessions;
+                    self.popup_state.session_list.select(Some(0));
+                } else if !self.worktrees.is_empty() {
+                    self.popup_state.section = PopupSection::Worktrees;
+                    self.popup_state.worktree_list.select(Some(0));
+                }
+            }
+            PopupSection::Sessions => {
+                let current = self.popup_state.session_list.selected().unwrap_or(0);
+                if current + 1 < self.sessions.len() {
+                    // More sessions: advance
+                    self.popup_state.session_list.select(Some(current + 1));
+                } else if !self.worktrees.is_empty() {
+                    // Sessions exhausted → Worktrees[0]
+                    self.popup_state.section = PopupSection::Worktrees;
+                    self.popup_state.worktree_list.select(Some(0));
+                } else {
+                    // No worktrees → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
+            PopupSection::Worktrees => {
+                let current = self.popup_state.worktree_list.selected().unwrap_or(0);
+                if current + 1 < self.worktrees.len() {
+                    // More worktrees: advance
+                    self.popup_state.worktree_list.select(Some(current + 1));
+                } else {
+                    // Worktrees exhausted → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
+        }
+    }
+
+    /// Cross-section navigation: previous item
+    ///
+    /// Cycle: `BranchInput` → `Worktrees[m-1..0]` → `Sessions[n-1..0]` → `BranchInput`
+    fn cross_section_prev(&mut self) {
+        match self.popup_state.section {
+            PopupSection::BranchInput => {
+                // BranchInput → Worktrees[last] (or Sessions[last] if no worktrees)
+                if !self.worktrees.is_empty() {
+                    self.popup_state.section = PopupSection::Worktrees;
+                    self.popup_state
+                        .worktree_list
+                        .select(Some(self.worktrees.len() - 1));
+                } else if !self.sessions.is_empty() {
+                    self.popup_state.section = PopupSection::Sessions;
+                    self.popup_state
+                        .session_list
+                        .select(Some(self.sessions.len() - 1));
+                }
+            }
+            PopupSection::Sessions => {
+                let current = self.popup_state.session_list.selected().unwrap_or(0);
+                if current > 0 {
+                    // More sessions backward: decrement
+                    self.popup_state.session_list.select(Some(current - 1));
+                } else {
+                    // Sessions[0] → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
+            PopupSection::Worktrees => {
+                let current = self.popup_state.worktree_list.selected().unwrap_or(0);
+                if current > 0 {
+                    // More worktrees backward: decrement
+                    self.popup_state.worktree_list.select(Some(current - 1));
+                } else if !self.sessions.is_empty() {
+                    // Worktrees[0] → Sessions[last]
+                    self.popup_state.section = PopupSection::Sessions;
+                    self.popup_state
+                        .session_list
+                        .select(Some(self.sessions.len() - 1));
+                } else {
+                    // No sessions → wrap to BranchInput
+                    self.popup_state.section = PopupSection::BranchInput;
+                }
+            }
         }
     }
 
@@ -2242,5 +2367,344 @@ mod tests {
 
         assert!(matches!(app.state, AppState::ErrorPopup { .. }));
         assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+    }
+
+    // === Emacs-style navigation tests ===
+
+    #[test]
+    fn test_workspace_popup_ctrl_g_hides_popup() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::HidePopup));
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_n_cross_section_next() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CrossSectionNext));
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_p_cross_section_prev() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CrossSectionPrev));
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_m_confirm_in_sessions() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::ConfirmSelection));
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_m_confirm_in_branch_input_empty() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+        app.popup_state.input.clear();
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_m_confirm_in_branch_input_with_text() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::BranchInput;
+        app.popup_state.input = "feature-branch".to_string();
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(
+            action,
+            Some(AppAction::CreateSessionWithBranch(
+                "feature-branch".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_m_confirm_in_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Worktrees;
+        app.worktrees.push(WorktreeItem::new(
+            "test-branch",
+            PathBuf::from("/path/to/worktree"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.worktree_list.select(Some(0));
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(
+            action,
+            Some(AppAction::AdoptWorktree {
+                path: PathBuf::from("/path/to/worktree")
+            })
+        );
+    }
+
+    #[test]
+    fn test_cross_section_next_from_branch_input_to_sessions() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_from_branch_input_to_worktrees_no_sessions() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.clear();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_within_sessions() {
+        let (mut app, _rx) = create_test_app();
+        // Add two sessions
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-2".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_cross_section_next_sessions_to_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0)); // Last session
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_sessions_to_branch_input_no_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn test_cross_section_next_worktrees_wrap_to_branch_input() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn test_cross_section_prev_from_branch_input_to_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_prev_from_branch_input_to_sessions_no_worktrees() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_prev_within_sessions() {
+        let (mut app, _rx) = create_test_app();
+        // Add two sessions
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-2".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(1));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_prev_sessions_to_branch_input() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn test_cross_section_prev_worktrees_to_sessions() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_prev_worktrees_to_branch_input_no_sessions() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.clear();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_cross_section_next() {
+        let (mut app, _rx) = create_test_app();
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.dispatch(AppAction::CrossSectionNext).await.unwrap();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_cross_section_prev() {
+        let (mut app, _rx) = create_test_app();
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.dispatch(AppAction::CrossSectionPrev).await.unwrap();
+
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
     }
 }

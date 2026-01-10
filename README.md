@@ -13,13 +13,26 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 
 ### Key Bindings
 
+#### Global
+
 | Key | Action |
 |-----|--------|
 | `Ctrl+t` | Create new session |
 | `Ctrl+w` | Terminate current session |
 | `Ctrl+n` / `Ctrl+p` | Switch to next/previous session |
-| `Ctrl+s` | Display session list popup |
+| `Ctrl+s` | Display workspace popup |
 | `Ctrl+q` | Exit jinba |
+
+#### Workspace Popup
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+n` | Next item (cross-section wrap) |
+| `Ctrl+p` | Previous item (cross-section wrap) |
+| `Ctrl+m` | Confirm selection (Enter) |
+| `Ctrl+g` | Cancel (close popup) |
+| `Tab` / `Shift+Tab` | Switch section |
+| `j` / `k` or `↑` / `↓` | Navigate within section |
 
 ### Text Selection
 

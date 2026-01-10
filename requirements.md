@@ -227,15 +227,32 @@ default_args = []
 - Appropriate error messages on git worktree creation failure
 - Fallback on hooks configuration failure
 
-## 6. Key Bindings (Draft)
+## 6. Key Bindings
+
+### 6.1 Global
 
 | Key | Action |
 |-----|--------|
 | `Ctrl+t` | Create new session |
 | `Ctrl+w` | Terminate current session |
 | `Ctrl+n` / `Ctrl+p` | Switch to next/previous session |
-| `Ctrl+s` | Display session list popup |
+| `Ctrl+s` | Display workspace popup |
 | `Ctrl+q` | Exit jinba |
+
+### 6.2 Workspace Popup
+
+Emacs-style navigation with cross-section wrapping.
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+n` | Next item (wraps: BranchInput → Sessions → Worktrees → BranchInput) |
+| `Ctrl+p` | Previous item (reverse wrap) |
+| `Ctrl+m` | Confirm selection (Enter equivalent) |
+| `Ctrl+g` | Cancel (close popup) |
+| `Tab` / `Shift+Tab` | Switch section |
+| `j` / `k` or `↑` / `↓` | Navigate within current section |
+| `d` | Delete worktree (in Worktrees section) |
+| `p` | Pull worktree (in Worktrees section) |
 
 ※ Adjustments needed to avoid conflicts with Claude Code's own key bindings
 
