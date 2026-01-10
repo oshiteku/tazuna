@@ -4,7 +4,7 @@
       "Bash(git:*)",
       "Bash(gh:*)",
       "Bash(cargo:*)",
-      "Bash(curl https://gitmoji.dev/*)"
+      "WebFetch(domain:gitmoji.dev)"
     ]
   }
 }
