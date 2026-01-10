@@ -1107,6 +1107,11 @@ impl TuiApp {
     }
 
     fn select_next(&mut self) {
+        // Handle ActionSelectPopup state
+        if let AppState::ActionSelectPopup { ref choices, .. } = self.state {
+            self.action_select_state.select_next(choices.len());
+            return;
+        }
         match self.popup_state.section {
             PopupSection::Sessions => {
                 if self.sessions.is_empty() {
@@ -1137,6 +1142,11 @@ impl TuiApp {
     }
 
     fn select_prev(&mut self) {
+        // Handle ActionSelectPopup state
+        if let AppState::ActionSelectPopup { ref choices, .. } = self.state {
+            self.action_select_state.select_prev(choices.len());
+            return;
+        }
         match self.popup_state.section {
             PopupSection::Sessions => {
                 if self.sessions.is_empty() {
