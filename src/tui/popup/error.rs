@@ -157,17 +157,7 @@ impl Widget for SessionTerminatedPopup<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut output = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                output.push_str(buf[(x, y)].symbol());
-            }
-            output.push('\n');
-        }
-        output
-    }
+    use crate::tui::test_utils::buffer_to_text;
 
     // ErrorPopup tests
     #[test]
@@ -184,7 +174,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Error"));
         assert!(output.contains("Something went wrong"));
         assert!(output.contains("[Enter/Esc] OK"));
@@ -198,7 +188,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Error"));
     }
 
@@ -211,7 +201,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Error"));
     }
 
@@ -231,7 +221,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Session Terminated"));
         assert!(output.contains("Session:"));
         assert!(output.contains("test-session"));
@@ -248,7 +238,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Exit code: unknown"));
     }
 
@@ -260,7 +250,7 @@ mod tests {
 
         popup.render(area, &mut buf);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         // Small area may not show hint, but should show title
         assert!(output.contains("Session Terminated"));
     }

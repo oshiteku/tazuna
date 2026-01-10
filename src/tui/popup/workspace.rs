@@ -286,19 +286,9 @@ impl StatefulWidget for WorkspacePopup<'_> {
 mod tests {
     use super::*;
     use crate::tui::tabs::StatusIndicator;
+    use crate::tui::test_utils::buffer_to_text;
     use crate::worktree::GitWorktreeStatus;
     use std::path::PathBuf;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut output = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                output.push_str(buf[(x, y)].symbol());
-            }
-            output.push('\n');
-        }
-        output
-    }
 
     #[test]
     fn workspace_popup_renders_empty() {
@@ -312,7 +302,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("New Branch"));
         assert!(output.contains("Sessions"));
         assert!(output.contains("Worktrees"));
@@ -332,7 +322,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("session-1"));
         assert!(output.contains("session-2"));
     }
@@ -353,7 +343,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("session-1"));
         assert!(output.contains("feature/test"));
         assert!(output.contains("session-2"));
@@ -389,7 +379,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         // Display names from path
         assert!(output.contains("abc12345"));
         assert!(output.contains("def67890"));
@@ -418,7 +408,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("feature/"));
     }
 
@@ -465,7 +455,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Fetching"));
     }
 
@@ -486,7 +476,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Pulling"));
     }
 
@@ -507,7 +497,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Deleting"));
     }
 
@@ -527,7 +517,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("#1"));
         assert!(output.contains("First issue"));
         assert!(output.contains("[bug]"));
@@ -546,7 +536,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("#42"));
         assert!(output.contains("No labels issue"));
     }

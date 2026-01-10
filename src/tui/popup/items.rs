@@ -141,6 +141,7 @@ impl SessionItem {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     // WorktreeItem tests
     #[test]
@@ -216,53 +217,14 @@ mod tests {
     }
 
     // WorktreeItem status_color tests
-    #[test]
-    fn worktree_item_status_color_dirty() {
-        let item = WorktreeItem::new(
-            "branch",
-            PathBuf::from("/path"),
-            GitWorktreeStatus {
-                dirty: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(item.status_color(), Color::Yellow);
-    }
-
-    #[test]
-    fn worktree_item_status_color_behind() {
-        let item = WorktreeItem::new(
-            "branch",
-            PathBuf::from("/path"),
-            GitWorktreeStatus {
-                behind: 2,
-                ..Default::default()
-            },
-        );
-        assert_eq!(item.status_color(), Color::Red);
-    }
-
-    #[test]
-    fn worktree_item_status_color_ahead() {
-        let item = WorktreeItem::new(
-            "branch",
-            PathBuf::from("/path"),
-            GitWorktreeStatus {
-                ahead: 1,
-                ..Default::default()
-            },
-        );
-        assert_eq!(item.status_color(), Color::Cyan);
-    }
-
-    #[test]
-    fn worktree_item_status_color_clean() {
-        let item = WorktreeItem::new(
-            "branch",
-            PathBuf::from("/path"),
-            GitWorktreeStatus::default(),
-        );
-        assert_eq!(item.status_color(), Color::Green);
+    #[rstest]
+    #[case(GitWorktreeStatus { dirty: true, ..Default::default() }, Color::Yellow)]
+    #[case(GitWorktreeStatus { behind: 2, ..Default::default() }, Color::Red)]
+    #[case(GitWorktreeStatus { ahead: 1, ..Default::default() }, Color::Cyan)]
+    #[case(GitWorktreeStatus::default(), Color::Green)]
+    fn worktree_item_status_color(#[case] status: GitWorktreeStatus, #[case] expected: Color) {
+        let item = WorktreeItem::new("branch", PathBuf::from("/path"), status);
+        assert_eq!(item.status_color(), expected);
     }
 
     // IssueItem tests
