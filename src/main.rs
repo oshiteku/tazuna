@@ -18,7 +18,7 @@ use jinba::session::{SessionEvent, SessionId};
 use jinba::tui::TuiApp;
 use jinba::{
     Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativePty, NativeWorktreeManager,
-    SessionManager, default_socket_path,
+    SessionManager, default_socket_path, install_plugin, is_plugin_installed, plugin_path,
 };
 
 /// Guard to ensure terminal cleanup on drop
@@ -87,10 +87,73 @@ async fn run_notify() -> Result<()> {
     Ok(())
 }
 
+/// Check and prompt for plugin installation
+///
+/// If plugin not installed, prompts user to install.
+/// Continues with warning if user declines.
+fn check_plugin_status() {
+    match is_plugin_installed() {
+        Ok(true) => {
+            // Plugin installed, continue normally
+        }
+        Ok(false) => {
+            // Plugin not installed, prompt user
+            prompt_plugin_install();
+        }
+        Err(e) => {
+            // Error checking plugin status, warn and continue
+            eprintln!("Warning: Failed to check plugin status: {e}");
+            eprintln!("Hooks may not work correctly.");
+        }
+    }
+}
+
+/// Prompt user to install the jinba plugin
+fn prompt_plugin_install() {
+    eprintln!("jinba plugin not installed. Hooks will not work without it.");
+
+    // Check if plugin path exists
+    match plugin_path() {
+        Ok(path) => {
+            eprintln!("Plugin found at: {}", path.display());
+            eprintln!();
+            eprintln!("To install, run: claude /plugin install {}", path.display());
+            eprintln!();
+            eprint!("Install now? [y/N] ");
+
+            let mut input = String::new();
+            if std::io::stdin().read_line(&mut input).is_ok() {
+                let input = input.trim().to_lowercase();
+                if input == "y" || input == "yes" {
+                    match install_plugin() {
+                        Ok(()) => {
+                            eprintln!("Plugin installed successfully.");
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to install plugin: {e}");
+                            eprintln!("You can install manually later.");
+                        }
+                    }
+                } else {
+                    eprintln!("Skipping plugin installation. Hooks will be disabled.");
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Plugin not found: {e}");
+            eprintln!("Hooks will be disabled.");
+        }
+    }
+    eprintln!();
+}
+
 /// Run the TUI application
 async fn run_tui() -> Result<()> {
     // Initialize tracing
     tracing_subscriber::fmt::init();
+
+    // Check plugin installation status
+    check_plugin_status();
 
     // Load configuration
     let config = Config::load()?;

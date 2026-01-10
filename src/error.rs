@@ -153,6 +153,34 @@ pub enum HooksError {
     InvalidSessionId(String),
 }
 
+/// Plugin-related errors
+#[derive(Debug, Error)]
+pub enum PluginError {
+    /// Plugin not found at expected path
+    #[error("plugin not found at: {}", .0.display())]
+    NotFound(PathBuf),
+
+    /// Failed to read Claude settings
+    #[error("failed to read Claude settings: {0}")]
+    SettingsReadFailed(#[source] std::io::Error),
+
+    /// Failed to parse Claude settings
+    #[error("failed to parse Claude settings: {0}")]
+    SettingsParseFailed(String),
+
+    /// Failed to install plugin
+    #[error("failed to install plugin: {0}")]
+    InstallFailed(String),
+
+    /// User declined plugin installation
+    #[error("user declined plugin installation")]
+    UserDeclined,
+
+    /// Claude CLI not found
+    #[error("claude CLI not found")]
+    ClaudeNotFound,
+}
+
 /// Notification-related errors
 #[derive(Debug, Error)]
 pub enum NotificationError {
@@ -290,5 +318,24 @@ mod tests {
         };
         let err = SessionError::Worktree(wt_err);
         assert!(err.to_string().contains("worktree operation failed"));
+    }
+
+    #[test]
+    fn plugin_error_not_found_display() {
+        let err = PluginError::NotFound(PathBuf::from("/some/plugin"));
+        assert!(err.to_string().contains("plugin not found"));
+        assert!(err.to_string().contains("/some/plugin"));
+    }
+
+    #[test]
+    fn plugin_error_user_declined_display() {
+        let err = PluginError::UserDeclined;
+        assert!(err.to_string().contains("user declined"));
+    }
+
+    #[test]
+    fn plugin_error_claude_not_found_display() {
+        let err = PluginError::ClaudeNotFound;
+        assert!(err.to_string().contains("claude CLI not found"));
     }
 }
