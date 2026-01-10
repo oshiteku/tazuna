@@ -2,11 +2,15 @@
 //!
 //! Provides PTY-based session management for multiple Claude Code instances.
 
+pub mod command;
+pub mod event;
 pub mod manager;
 pub mod osc;
 pub mod pty;
 
-pub use manager::{AutoInputStep, SessionCommand, SessionEvent, SessionManager};
+pub use command::{AutoInputStep, SessionCommand};
+pub use event::SessionEvent;
+pub use manager::SessionManager;
 pub use osc::{OscParser, OscResult};
 pub use pty::{NativePty, PtyConfig, PtyHandle};
 
