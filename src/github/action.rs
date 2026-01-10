@@ -84,12 +84,10 @@ const JSON_SCHEMA: &str = r#"{"type":"object","properties":{"choices":{"type":"a
 ///
 /// Returns error if claude command fails or output parsing fails.
 pub async fn generate_choices(issue: &GitHubIssue) -> Result<Vec<ActionChoice>, GitHubError> {
-    use tokio::process::Command;
-
     let prompt = build_prompt(issue);
-
-    let output = Command::new("claude")
-        .args([
+    let response: ClaudeResponse = super::run_command(
+        "claude",
+        &[
             "-p",
             "--output-format",
             "json",
@@ -98,28 +96,10 @@ pub async fn generate_choices(issue: &GitHubIssue) -> Result<Vec<ActionChoice>, 
             "--model",
             "haiku",
             &prompt,
-        ])
-        .output()
-        .await
-        .map_err(|e| GitHubError::CommandFailed {
-            command: "claude -p".to_string(),
-            source: e,
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(GitHubError::CommandFailed {
-            command: "claude -p".to_string(),
-            source: std::io::Error::other(stderr.to_string()),
-        });
-    }
-
-    let response: ClaudeResponse =
-        serde_json::from_slice(&output.stdout).map_err(|e| GitHubError::ParseFailed {
-            context: "claude -p response".to_string(),
-            message: e.to_string(),
-        })?;
-
+        ],
+        "claude -p",
+    )
+    .await?;
     Ok(response.structured_output.choices)
 }
 
@@ -151,28 +131,26 @@ Respond immediately with practical, actionable approaches."#,
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
-    #[test]
-    fn action_type_as_str() {
-        assert_eq!(ActionType::Implement.as_str(), "implement");
-        assert_eq!(ActionType::Survey.as_str(), "survey");
-        assert_eq!(ActionType::Bugfix.as_str(), "bugfix");
-        assert_eq!(ActionType::Refactor.as_str(), "refactor");
-        assert_eq!(ActionType::Docs.as_str(), "docs");
-    }
-
-    #[test]
-    fn action_type_icon() {
-        assert_eq!(ActionType::Implement.icon(), "+");
-        assert_eq!(ActionType::Survey.icon(), "?");
-        assert_eq!(ActionType::Bugfix.icon(), "!");
-        assert_eq!(ActionType::Refactor.icon(), "~");
-        assert_eq!(ActionType::Docs.icon(), "#");
-    }
-
-    #[test]
-    fn action_type_display() {
-        assert_eq!(format!("{}", ActionType::Implement), "implement");
+    #[rstest]
+    #[case(ActionType::Implement, "implement", "+")]
+    #[case(ActionType::Survey, "survey", "?")]
+    #[case(ActionType::Bugfix, "bugfix", "!")]
+    #[case(ActionType::Refactor, "refactor", "~")]
+    #[case(ActionType::Docs, "docs", "#")]
+    fn action_type_variants(#[case] action: ActionType, #[case] str_val: &str, #[case] icon: &str) {
+        #[derive(serde::Deserialize)]
+        struct W {
+            action: ActionType,
+        }
+        // as_str, Display, icon
+        assert_eq!(action.as_str(), str_val);
+        assert_eq!(format!("{action}"), str_val);
+        assert_eq!(action.icon(), icon);
+        // deserialize
+        let w: W = serde_json::from_str(&format!(r#"{{"action": "{str_val}"}}"#)).unwrap();
+        assert_eq!(w.action, action);
     }
 
     #[test]
@@ -242,27 +220,5 @@ mod tests {
         let prompt = build_prompt(&issue);
         assert!(prompt.contains("bug, enhancement"));
         assert!(prompt.contains("#42"));
-    }
-
-    #[test]
-    fn action_type_all_variants_deserialize() {
-        #[derive(serde::Deserialize)]
-        struct Wrapper {
-            action: ActionType,
-        }
-
-        let variants = [
-            ("implement", ActionType::Implement),
-            ("survey", ActionType::Survey),
-            ("bugfix", ActionType::Bugfix),
-            ("refactor", ActionType::Refactor),
-            ("docs", ActionType::Docs),
-        ];
-
-        for (json_value, expected) in variants {
-            let json = format!(r#"{{"action": "{json_value}"}}"#);
-            let wrapper: Wrapper = serde_json::from_str(&json).unwrap();
-            assert_eq!(wrapper.action, expected);
-        }
     }
 }

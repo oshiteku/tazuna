@@ -116,12 +116,13 @@ impl NotificationManager {
 mod tests {
     use super::*;
     use crate::config::WebhookConfig;
+    use rstest::rstest;
     use serde_json::json;
     use uuid::Uuid;
 
     fn test_config() -> NotificationConfig {
         NotificationConfig {
-            terminal_bell: false, // Disable for tests
+            terminal_bell: false,
             webhook: WebhookConfig::default(),
         }
     }
@@ -130,54 +131,34 @@ mod tests {
         SessionId::from(Uuid::new_v4())
     }
 
-    fn notification_event(session_id: SessionId) -> HookEvent {
-        HookEvent::from_payload(
-            session_id,
-            json!({
-                "hook_event_name": "Notification",
-                "message": "Test notification"
-            }),
-        )
-        .expect("create event")
+    fn make_event(session_id: SessionId, hook_name: &str) -> HookEvent {
+        let payload = match hook_name {
+            "Notification" => json!({"hook_event_name": "Notification", "message": "Test"}),
+            _ => json!({"hook_event_name": hook_name, "tool_name": "Bash"}),
+        };
+        HookEvent::from_payload(session_id, payload).expect("create event")
     }
 
-    fn pre_tool_event(session_id: SessionId) -> HookEvent {
-        HookEvent::from_payload(
-            session_id,
-            json!({
-                "hook_event_name": "PreToolUse",
-                "tool_name": "Bash"
-            }),
-        )
-        .expect("create event")
-    }
-
+    #[rstest]
+    #[case("Notification", 1, true)]
+    #[case("PreToolUse", 0, false)]
     #[tokio::test]
-    async fn handle_notification_increments_pending() {
+    async fn handle_event_pending_count(
+        #[case] hook_name: &str,
+        #[case] expected_count: usize,
+        #[case] has_attention: bool,
+    ) {
         let mut manager = NotificationManager::new(test_config());
         let session_id = test_session_id();
-
         manager.register_session(session_id, "test".to_string());
 
-        let event = notification_event(session_id);
-        manager.handle(event).await;
+        manager.handle(make_event(session_id, hook_name)).await;
 
-        assert_eq!(manager.status().pending_count, 1);
-        assert!(manager.status().last_attention_event.is_some());
-    }
-
-    #[tokio::test]
-    async fn handle_pre_tool_does_not_increment() {
-        let mut manager = NotificationManager::new(test_config());
-        let session_id = test_session_id();
-
-        manager.register_session(session_id, "test".to_string());
-
-        let event = pre_tool_event(session_id);
-        manager.handle(event).await;
-
-        assert_eq!(manager.status().pending_count, 0);
-        assert!(manager.status().last_attention_event.is_none());
+        assert_eq!(manager.status().pending_count, expected_count);
+        assert_eq!(
+            manager.status().last_attention_event.is_some(),
+            has_attention
+        );
     }
 
     #[test]
@@ -192,31 +173,20 @@ mod tests {
         assert!(!manager.session_names.contains_key(&session_id));
     }
 
-    #[test]
-    fn new_with_webhook_enabled() {
+    #[rstest]
+    #[case(true, "http://example.com", true)]
+    #[case(false, "", false)]
+    fn new_webhook_config(#[case] enabled: bool, #[case] url: &str, #[case] has_webhook: bool) {
         let config = NotificationConfig {
             terminal_bell: false,
             webhook: WebhookConfig {
-                enabled: true,
-                url: "http://example.com/webhook".to_string(),
+                enabled,
+                url: url.to_string(),
             },
         };
-        let manager = NotificationManager::new(config);
-        // Webhook should be Some when enabled
-        assert!(manager.webhook.is_some());
-    }
-
-    #[test]
-    fn new_with_webhook_disabled() {
-        let config = NotificationConfig {
-            terminal_bell: false,
-            webhook: WebhookConfig {
-                enabled: false,
-                url: String::new(),
-            },
-        };
-        let manager = NotificationManager::new(config);
-        // Webhook should be None when disabled
-        assert!(manager.webhook.is_none());
+        assert_eq!(
+            NotificationManager::new(config).webhook.is_some(),
+            has_webhook
+        );
     }
 }

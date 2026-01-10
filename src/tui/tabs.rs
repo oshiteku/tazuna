@@ -140,17 +140,8 @@ impl Widget for TabBar<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut s = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                s.push(buf[(x, y)].symbol().chars().next().unwrap_or(' '));
-            }
-            s.push('\n');
-        }
-        s.trim_end().to_string()
-    }
+    use crate::tui::test_utils::buffer_to_text;
+    use rstest::rstest;
 
     #[test]
     fn test_tab_bar_empty() {
@@ -174,7 +165,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
 
         tab_bar.render(area, &mut buf);
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("session-1"));
         assert!(output.contains("session-2"));
@@ -230,18 +221,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_status_indicator_color() {
-        assert_eq!(StatusIndicator::Starting.color(), Color::Yellow);
-        assert_eq!(StatusIndicator::Running.color(), Color::Green);
-        assert_eq!(StatusIndicator::Terminated.color(), Color::Red);
-    }
-
-    #[test]
-    fn test_status_indicator_symbol() {
-        assert_eq!(StatusIndicator::Starting.symbol(), "○");
-        assert_eq!(StatusIndicator::Running.symbol(), "●");
-        assert_eq!(StatusIndicator::Terminated.symbol(), "×");
+    #[rstest]
+    #[case(StatusIndicator::Starting, Color::Yellow, "○")]
+    #[case(StatusIndicator::Running, Color::Green, "●")]
+    #[case(StatusIndicator::Terminated, Color::Red, "×")]
+    fn status_indicator_variants(
+        #[case] indicator: StatusIndicator,
+        #[case] expected_color: Color,
+        #[case] expected_symbol: &str,
+    ) {
+        assert_eq!(indicator.color(), expected_color);
+        assert_eq!(indicator.symbol(), expected_symbol);
     }
 
     mod snapshots {

@@ -80,17 +80,7 @@ impl StatefulWidget for SessionListPopup<'_> {
 mod tests {
     use super::*;
     use crate::tui::tabs::StatusIndicator;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut output = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                output.push_str(buf[(x, y)].symbol());
-            }
-            output.push('\n');
-        }
-        output
-    }
+    use crate::tui::test_utils::buffer_to_text;
 
     #[test]
     fn test_session_list_popup_renders() {
@@ -106,7 +96,7 @@ mod tests {
         popup.render(area, &mut buf, &mut state);
 
         // Check that border and content appear
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("session-1"));
         assert!(output.contains("session-2"));
@@ -127,7 +117,7 @@ mod tests {
         popup.render(area, &mut buf, &mut state);
 
         // Selection should be visible (highlight symbol "> ")
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains('>'));
     }
 
@@ -141,7 +131,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Custom Title"));
     }
 }

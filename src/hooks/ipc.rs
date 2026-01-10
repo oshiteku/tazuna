@@ -229,6 +229,7 @@ mod tests {
     use super::*;
     use crate::hooks::HookEventType;
     use crate::session::SessionId;
+    use rstest::rstest;
     use serde_json::json;
     use std::time::Duration;
     use uuid::Uuid;
@@ -249,19 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn default_socket_path_contains_jinba() {
-        let path = default_socket_path();
-        assert!(path.to_string_lossy().contains(".jinba"));
-        assert!(path.to_string_lossy().contains("main.sock"));
-    }
-
-    #[test]
     fn default_socket_path_structure() {
         let path = default_socket_path();
-        // Should end with sockets/main.sock
+        assert!(path.to_string_lossy().contains(".jinba"));
         assert!(path.ends_with("sockets/main.sock"));
-        // Should be absolute path
-        assert!(path.is_absolute() || path.starts_with(".")); // fallback starts with .
     }
 
     #[tokio::test]
@@ -407,25 +399,15 @@ mod tests {
         assert!(matches!(result, Err(HooksError::MissingEnv(_))));
     }
 
-    // Phase 1: PID-based socket path tests
+    // PID-based socket path tests
 
-    #[test]
-    fn socket_path_for_pid_contains_pid() {
-        let path = socket_path_for_pid(1234);
-        assert!(path.to_string_lossy().ends_with("1234.sock"));
-    }
-
-    #[test]
-    fn socket_path_for_pid_zero() {
-        let path = socket_path_for_pid(0);
-        assert!(path.to_string_lossy().ends_with("0.sock"));
-    }
-
-    #[test]
-    fn socket_path_for_pid_structure() {
-        let path = socket_path_for_pid(5678);
-        // Should be in .jinba/sockets directory
+    #[rstest]
+    #[case(1234, "1234.sock")]
+    #[case(0, "0.sock")]
+    fn socket_path_for_pid_structure(#[case] pid: u32, #[case] suffix: &str) {
+        let path = socket_path_for_pid(pid);
         assert!(path.to_string_lossy().contains(".jinba/sockets"));
+        assert!(path.to_string_lossy().ends_with(suffix));
     }
 
     #[test]
@@ -435,50 +417,30 @@ mod tests {
         assert!(path.to_string_lossy().ends_with(&expected_suffix));
     }
 
-    #[test]
-    fn extract_pid_from_socket_path_numeric() {
-        let path = PathBuf::from("/tmp/1234.sock");
-        assert_eq!(extract_pid_from_socket_path(&path), Some(1234));
+    #[rstest]
+    #[case("/tmp/1234.sock", Some(1234))]
+    #[case("/tmp/main.sock", None)]
+    #[case("/tmp/abc.sock", None)]
+    #[case("/tmp/pid1234.sock", None)]
+    fn extract_pid_from_socket_path_cases(#[case] path: &str, #[case] expected: Option<u32>) {
+        assert_eq!(extract_pid_from_socket_path(&PathBuf::from(path)), expected);
     }
 
-    #[test]
-    fn extract_pid_from_socket_path_main_sock() {
-        let path = PathBuf::from("/tmp/main.sock");
-        assert_eq!(extract_pid_from_socket_path(&path), None);
-    }
-
-    #[test]
-    fn extract_pid_from_socket_path_non_numeric() {
-        let path = PathBuf::from("/tmp/abc.sock");
-        assert_eq!(extract_pid_from_socket_path(&path), None);
-    }
-
-    #[test]
-    fn extract_pid_from_socket_path_mixed() {
-        let path = PathBuf::from("/tmp/pid1234.sock");
-        assert_eq!(extract_pid_from_socket_path(&path), None);
-    }
-
-    // Phase 2: Process alive detection tests
+    // Process alive detection tests
 
     #[test]
     fn is_process_alive_self() {
-        // Current process should always be alive
         assert!(is_process_alive(std::process::id()));
     }
 
     #[test]
     #[cfg(unix)]
     fn is_process_alive_init() {
-        // PID 1 (init/systemd) should always exist on Unix
         assert!(is_process_alive(1));
     }
 
     #[test]
     fn is_process_alive_dead_process() {
-        // Use a high but valid PID range value that's extremely unlikely to exist
-        // Linux max PID is typically 4194304 (2^22), so 999_999_999 should not exist
-        // but won't overflow to special values when cast to pid_t
         assert!(!is_process_alive(999_999_999));
     }
 

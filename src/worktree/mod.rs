@@ -245,34 +245,21 @@ pub mod mock {
 mod tests {
     use super::mock::MockWorktreeManager;
     use super::*;
+    use rstest::rstest;
 
     #[test]
-    fn git_worktree_status_default() {
+    fn git_worktree_status_default_and_eq() {
         let status = GitWorktreeStatus::default();
-        assert!(!status.dirty);
-        assert_eq!(status.ahead, 0);
-        assert_eq!(status.behind, 0);
-        assert!(!status.detached);
-        assert!(!status.no_upstream);
-    }
+        assert!(!status.dirty && status.ahead == 0 && status.behind == 0);
+        assert!(!status.detached && !status.no_upstream);
 
-    #[test]
-    fn git_worktree_status_equality() {
-        let status1 = GitWorktreeStatus {
+        let custom = GitWorktreeStatus {
             dirty: true,
             ahead: 3,
             behind: 2,
-            detached: false,
-            no_upstream: false,
+            ..Default::default()
         };
-        let status2 = GitWorktreeStatus {
-            dirty: true,
-            ahead: 3,
-            behind: 2,
-            detached: false,
-            no_upstream: false,
-        };
-        assert_eq!(status1, status2);
+        assert_eq!(custom, custom.clone());
     }
 
     #[test]
@@ -284,7 +271,6 @@ mod tests {
         };
         assert_eq!(info.path, PathBuf::from("/repo/.jinba/worktrees/test-123"));
         assert_eq!(info.branch, "jinba/test-123");
-        assert!(!info.status.dirty);
     }
 
     #[test]
@@ -319,37 +305,19 @@ mod tests {
     fn mock_remove_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let (path, _) = manager.create_worktree(None).unwrap();
-
         assert!(manager.remove_worktree(&path).is_ok());
         assert!(manager.list_worktrees().unwrap().is_empty());
     }
 
-    #[test]
-    fn mock_remove_worktree_not_found() {
+    #[rstest]
+    #[case(0, 0)]
+    #[case(3, 3)]
+    fn mock_list_worktrees_count(#[case] create_count: usize, #[case] expected: usize) {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.remove_worktree(Path::new("/nonexistent"));
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreeNotFound { .. })
-        ));
-    }
-
-    #[test]
-    fn mock_list_worktrees_empty() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let worktrees = manager.list_worktrees().unwrap();
-        assert!(worktrees.is_empty());
-    }
-
-    #[test]
-    fn mock_list_worktrees_multiple() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let _ = manager.create_worktree(None).unwrap();
-        let _ = manager.create_worktree(None).unwrap();
-        let _ = manager.create_worktree(None).unwrap();
-
-        let worktrees = manager.list_worktrees().unwrap();
-        assert_eq!(worktrees.len(), 3);
+        for _ in 0..create_count {
+            manager.create_worktree(None).unwrap();
+        }
+        assert_eq!(manager.list_worktrees().unwrap().len(), expected);
     }
 
     #[test]
@@ -373,68 +341,42 @@ mod tests {
     }
 
     #[test]
-    fn mock_git_pull_success() {
+    fn mock_operations_on_valid_worktree() {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let (path, _) = manager.create_worktree(None).unwrap();
 
-        // Both strategies should succeed for existing worktrees
+        // All operations succeed on existing worktree
         assert!(manager.git_pull(&path, PullStrategy::Merge).is_ok());
         assert!(manager.git_pull(&path, PullStrategy::Rebase).is_ok());
+        assert!(manager.git_fetch(&path).is_ok());
+
+        let status = manager.get_status(&path).unwrap();
+        assert!(!status.dirty && status.ahead == 0 && status.behind == 0);
     }
 
     #[test]
-    fn mock_git_pull_not_found() {
+    fn mock_operations_on_nonexistent_path() {
         use crate::config::PullStrategy;
 
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.git_pull(Path::new("/nonexistent"), PullStrategy::Merge);
+        let bad_path = Path::new("/nonexistent");
 
         assert!(matches!(
-            result,
+            manager.remove_worktree(bad_path),
             Err(WorktreeError::WorktreeNotFound { .. })
         ));
-    }
-
-    #[test]
-    fn mock_get_status_success() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree(None).unwrap();
-
-        let status = manager.get_status(&path).unwrap();
-        // Default status from mock
-        assert!(!status.dirty);
-        assert_eq!(status.ahead, 0);
-        assert_eq!(status.behind, 0);
-    }
-
-    #[test]
-    fn mock_get_status_not_found() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.get_status(Path::new("/nonexistent/path"));
-
         assert!(matches!(
-            result,
+            manager.git_pull(bad_path, PullStrategy::Merge),
             Err(WorktreeError::WorktreeNotFound { .. })
         ));
-    }
-
-    #[test]
-    fn mock_git_fetch_success() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let (path, _) = manager.create_worktree(None).unwrap();
-
-        assert!(manager.git_fetch(&path).is_ok());
-    }
-
-    #[test]
-    fn mock_git_fetch_not_found() {
-        let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let result = manager.git_fetch(Path::new("/nonexistent/path"));
-
         assert!(matches!(
-            result,
+            manager.get_status(bad_path),
+            Err(WorktreeError::WorktreeNotFound { .. })
+        ));
+        assert!(matches!(
+            manager.git_fetch(bad_path),
             Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }

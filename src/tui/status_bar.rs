@@ -105,17 +105,7 @@ impl Widget for StatusBar<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut s = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                s.push(buf[(x, y)].symbol().chars().next().unwrap_or(' '));
-            }
-            s.push('\n');
-        }
-        s.trim_end().to_string()
-    }
+    use crate::tui::test_utils::buffer_to_text;
 
     #[test]
     fn test_status_bar_renders_count() {
@@ -124,7 +114,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
 
         status.render(area, &mut buf);
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("Sessions:"));
         assert!(output.contains("3/10"));
@@ -137,7 +127,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
 
         status.render(area, &mut buf);
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("Active:"));
         assert!(output.contains("feature-auth"));
@@ -152,7 +142,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
 
         status.render(area, &mut buf);
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("Active:"));
         assert!(output.contains("my-session"));
@@ -166,7 +156,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
 
         status.render(area, &mut buf);
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
 
         assert!(output.contains("[!]"));
         assert!(output.contains("5 pending"));

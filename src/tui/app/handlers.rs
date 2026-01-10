@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use ratatui::widgets::ListState;
+
 use crate::error::SessionError;
 use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
@@ -11,6 +13,17 @@ use crate::tui::popup::{ActionSelectPopupState, IssueItem, WorktreeItem, Worktre
 
 use super::state::{AppState, IssueLoadingPhase, PreviousState, SessionSnapshot};
 use super::tuiapp::TuiApp;
+
+/// Adjust list selection to valid bounds after item removal.
+fn adjust_list_selection(list_state: &mut ListState, len: usize) {
+    if let Some(selected) = list_state.selected() {
+        if selected >= len && len > 0 {
+            list_state.select(Some(len - 1));
+        } else if len == 0 {
+            list_state.select(None);
+        }
+    }
+}
 
 impl TuiApp {
     /// Resize terminal and forward to PTY processes
@@ -129,17 +142,7 @@ impl TuiApp {
                 }
 
                 // Adjust popup selection if needed
-                if let Some(selected) = self.popup_state.session_list.selected()
-                    && selected >= self.sessions.len()
-                {
-                    if self.sessions.is_empty() {
-                        self.popup_state.session_list.select(None);
-                    } else {
-                        self.popup_state
-                            .session_list
-                            .select(Some(self.sessions.len() - 1));
-                    }
-                }
+                adjust_list_selection(&mut self.popup_state.session_list, self.sessions.len());
             }
             Ok(Err(e)) => self.show_error(e.to_string()),
             Err(_) => self.show_error("Session manager disconnected".to_string()),
@@ -336,15 +339,10 @@ impl TuiApp {
                         // Remove deleted worktree from list locally
                         self.worktrees.retain(|w| w.path != path);
                         // Adjust selection if needed
-                        if let Some(selected) = self.popup_state.worktree_list.selected() {
-                            if selected >= self.worktrees.len() && !self.worktrees.is_empty() {
-                                self.popup_state
-                                    .worktree_list
-                                    .select(Some(self.worktrees.len() - 1));
-                            } else if self.worktrees.is_empty() {
-                                self.popup_state.worktree_list.select(None);
-                            }
-                        }
+                        adjust_list_selection(
+                            &mut self.popup_state.worktree_list,
+                            self.worktrees.len(),
+                        );
                     }
                     Err(e) => {
                         self.show_error(e);

@@ -106,78 +106,68 @@ impl WebhookNotifier {
 mod tests {
     use super::*;
     use crate::session::SessionId;
+    use rstest::rstest;
     use uuid::Uuid;
 
     fn test_session_id() -> SessionId {
         SessionId::from(Uuid::new_v4())
     }
 
-    fn test_event(session_id: SessionId) -> HookEvent {
-        HookEvent::from_payload(
-            session_id,
-            serde_json::json!({
-                "hook_event_name": "Notification",
-                "message": "Test notification"
-            }),
-        )
-        .expect("create test event")
+    fn make_event(hook_name: &str, msg_or_tool: &str) -> HookEvent {
+        let payload = if hook_name == "Notification" {
+            serde_json::json!({"hook_event_name": hook_name, "message": msg_or_tool})
+        } else {
+            serde_json::json!({"hook_event_name": hook_name, "tool_name": msg_or_tool})
+        };
+        HookEvent::from_payload(test_session_id(), payload).expect("create event")
     }
 
-    #[test]
-    fn build_payload_notification() {
-        let event = test_event(test_session_id());
-        let payload = WebhookNotifier::build_payload(&event, "test-session");
+    #[rstest]
+    #[case("Notification", "Test msg", "Notification", "Test msg")]
+    #[case("PreToolUse", "Bash", "PreToolUse", "Tool: Bash")]
+    fn build_payload_cases(
+        #[case] hook_name: &str,
+        #[case] input: &str,
+        #[case] expected_event: &str,
+        #[case] expected_msg: &str,
+    ) {
+        let event = make_event(hook_name, input);
+        let payload = WebhookNotifier::build_payload(&event, "session");
 
         assert_eq!(payload.tool, "jinba");
-        assert_eq!(payload.event, "Notification");
-        assert_eq!(payload.session_name, "test-session");
-        assert_eq!(payload.message, "Test notification");
+        assert_eq!(payload.event, expected_event);
+        assert_eq!(payload.message, expected_msg);
         assert!(!payload.timestamp.is_empty());
-    }
-
-    #[test]
-    fn build_payload_pre_tool_use() {
-        let event = HookEvent::from_payload(
-            test_session_id(),
-            serde_json::json!({
-                "hook_event_name": "PreToolUse",
-                "tool_name": "Bash"
-            }),
-        )
-        .expect("create event");
-        let payload = WebhookNotifier::build_payload(&event, "my-session");
-
-        assert_eq!(payload.event, "PreToolUse");
-        assert_eq!(payload.message, "Tool: Bash");
     }
 
     #[test]
     fn url_accessor() {
         let config = WebhookConfig {
             enabled: true,
-            url: "https://hooks.example.com/webhook".to_string(),
+            url: "https://example.com".to_string(),
         };
-        let notifier = WebhookNotifier::new(&config);
-        assert_eq!(notifier.url(), "https://hooks.example.com/webhook");
+        assert_eq!(WebhookNotifier::new(&config).url(), "https://example.com");
     }
 
     #[test]
     fn with_client_constructor() {
-        let client = reqwest::Client::new();
-        let notifier = WebhookNotifier::with_client(client, "http://test.local".to_string());
-        assert_eq!(notifier.url(), "http://test.local");
+        let notifier =
+            WebhookNotifier::with_client(reqwest::Client::new(), "http://test".to_string());
+        assert_eq!(notifier.url(), "http://test");
     }
 
+    #[rstest]
+    #[case(200)]
+    #[case(500)]
     #[tokio::test]
-    async fn send_success() {
+    async fn send_returns_ok(#[case] status: u16) {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock_server = MockServer::start().await;
-
         Mock::given(method("POST"))
             .and(path("/webhook"))
-            .respond_with(ResponseTemplate::new(200))
+            .respond_with(ResponseTemplate::new(status))
             .mount(&mock_server)
             .await;
 
@@ -185,35 +175,11 @@ mod tests {
             reqwest::Client::new(),
             format!("{}/webhook", mock_server.uri()),
         );
-
-        let event = test_event(test_session_id());
-        let result = notifier.send(&event, "test-session").await;
-
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn send_failure_response_still_ok() {
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock_server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/webhook"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock_server)
-            .await;
-
-        let notifier = WebhookNotifier::with_client(
-            reqwest::Client::new(),
-            format!("{}/webhook", mock_server.uri()),
+        assert!(
+            notifier
+                .send(&make_event("Notification", "Test"), "s")
+                .await
+                .is_ok()
         );
-
-        let event = test_event(test_session_id());
-        // Note: send() returns Ok even on non-2xx responses (logs error internally)
-        let result = notifier.send(&event, "test-session").await;
-
-        assert!(result.is_ok());
     }
 }

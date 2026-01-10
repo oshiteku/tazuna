@@ -24,6 +24,21 @@ pub fn render_to_snapshot<W: Widget>(widget: W, width: u16, height: u16) -> Stri
     buffer_to_snapshot(&buf)
 }
 
+/// Convert buffer to plain text (symbols only, no style).
+///
+/// Use for simple content verification without style info.
+#[must_use]
+pub fn buffer_to_text(buf: &Buffer) -> String {
+    let mut output = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            output.push_str(buf[(x, y)].symbol());
+        }
+        output.push('\n');
+    }
+    output
+}
+
 /// Convert buffer to style-aware snapshot string.
 #[must_use]
 pub fn buffer_to_snapshot(buf: &Buffer) -> String {
@@ -116,57 +131,40 @@ fn modifier_to_code(modifier: Modifier) -> String {
 mod tests {
     use super::*;
     use ratatui::style::Style;
+    use rstest::rstest;
 
-    #[test]
-    fn test_format_style_default() {
-        assert_eq!(format_style(Color::Reset, Modifier::empty()), "");
+    #[rstest]
+    #[case(Color::Reset, Modifier::empty(), "")]
+    #[case(Color::Green, Modifier::empty(), "G")]
+    #[case(Color::Red, Modifier::empty(), "R")]
+    #[case(Color::DarkGray, Modifier::empty(), "dG")]
+    #[case(Color::Reset, Modifier::BOLD, "B")]
+    #[case(Color::Reset, Modifier::BOLD | Modifier::ITALIC, "BI")]
+    #[case(Color::White, Modifier::BOLD, "W+B")]
+    #[case(Color::Green, Modifier::BOLD | Modifier::UNDERLINED, "G+BU")]
+    fn format_style_variants(#[case] fg: Color, #[case] m: Modifier, #[case] expected: &str) {
+        assert_eq!(format_style(fg, m), expected);
     }
 
-    #[test]
-    fn test_format_style_color_only() {
-        assert_eq!(format_style(Color::Green, Modifier::empty()), "G");
-        assert_eq!(format_style(Color::Red, Modifier::empty()), "R");
-        assert_eq!(format_style(Color::DarkGray, Modifier::empty()), "dG");
+    #[rstest]
+    #[case("a", Color::Reset, Modifier::empty(), "a")]
+    #[case("●", Color::Green, Modifier::empty(), "[G]●")]
+    #[case("x", Color::White, Modifier::BOLD, "[W+B]x")]
+    fn format_cell_variants(
+        #[case] symbol: &str,
+        #[case] fg: Color,
+        #[case] m: Modifier,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(format_cell(symbol, fg, m), expected);
     }
 
-    #[test]
-    fn test_format_style_modifier_only() {
-        assert_eq!(format_style(Color::Reset, Modifier::BOLD), "B");
-        assert_eq!(
-            format_style(Color::Reset, Modifier::BOLD | Modifier::ITALIC),
-            "BI"
-        );
-    }
-
-    #[test]
-    fn test_format_style_color_and_modifier() {
-        assert_eq!(format_style(Color::White, Modifier::BOLD), "W+B");
-        assert_eq!(
-            format_style(Color::Green, Modifier::BOLD | Modifier::UNDERLINED),
-            "G+BU"
-        );
-    }
-
-    #[test]
-    fn test_format_cell_default_style() {
-        assert_eq!(format_cell("a", Color::Reset, Modifier::empty()), "a");
-    }
-
-    #[test]
-    fn test_format_cell_with_style() {
-        assert_eq!(format_cell("●", Color::Green, Modifier::empty()), "[G]●");
-        assert_eq!(format_cell("x", Color::White, Modifier::BOLD), "[W+B]x");
-    }
-
-    #[test]
-    fn test_color_to_code_indexed() {
-        assert_eq!(color_to_code(Color::Indexed(1)), "i1");
-        assert_eq!(color_to_code(Color::Indexed(255)), "i255");
-    }
-
-    #[test]
-    fn test_color_to_code_rgb() {
-        assert_eq!(color_to_code(Color::Rgb(255, 0, 128)), "#ff0080");
+    #[rstest]
+    #[case(Color::Indexed(1), "i1")]
+    #[case(Color::Indexed(255), "i255")]
+    #[case(Color::Rgb(255, 0, 128), "#ff0080")]
+    fn color_to_code_special(#[case] color: Color, #[case] expected: &str) {
+        assert_eq!(color_to_code(color), expected);
     }
 
     #[test]

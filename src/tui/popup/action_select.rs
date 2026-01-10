@@ -121,17 +121,7 @@ impl StatefulWidget for ActionSelectPopup<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    fn buffer_to_string(buf: &Buffer) -> String {
-        let mut output = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                output.push_str(buf[(x, y)].symbol());
-            }
-            output.push('\n');
-        }
-        output
-    }
+    use crate::tui::test_utils::buffer_to_text;
 
     #[test]
     fn action_select_popup_renders() {
@@ -154,7 +144,7 @@ mod tests {
 
         popup.render(area, &mut buf, &mut state);
 
-        let output = buffer_to_string(&buf);
+        let output = buffer_to_text(&buf);
         assert!(output.contains("Issue #42"));
         assert!(output.contains("[+]")); // implement icon
         assert!(output.contains("[?]")); // survey icon
