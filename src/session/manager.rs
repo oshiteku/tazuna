@@ -26,6 +26,16 @@ struct SessionState<W> {
     shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
+/// Working directory source for session creation
+enum CwdSource {
+    /// Use provided path directly, no worktree tracking
+    Explicit(PathBuf),
+    /// Create new worktree (with optional branch name), falls back to `current_dir` if no worktree
+    CreateWorktree(Option<String>),
+    /// Use existing worktree path (validate it exists, get branch from info)
+    ExistingWorktree(PathBuf),
+}
+
 /// Central session orchestrator
 pub struct SessionManager<
     P: PtyHandle,
@@ -344,15 +354,18 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
         });
     }
 
-    async fn handle_create(
+    /// Core session creation logic - consolidates common patterns
+    ///
+    /// Returns `(session_id, branch_name)` on success, without emitting events.
+    /// Callers should emit the appropriate `Created` event with `auto_input`.
+    fn spawn_session(
         &mut self,
         cmd: String,
         args: Vec<String>,
-        cwd: Option<PathBuf>,
-        branch_name: Option<String>,
         rows: u16,
         cols: u16,
-    ) -> Result<SessionId, SessionError> {
+        cwd_source: CwdSource,
+    ) -> Result<(SessionId, Option<String>), SessionError> {
         // Check session limit
         if self.sessions.len() >= self.max_sessions {
             return Err(SessionError::LimitReached {
@@ -360,27 +373,37 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
             });
         }
 
+        // Resolve cwd, worktree_path, and branch based on source
+        let (cwd, worktree_path, branch) = match cwd_source {
+            CwdSource::Explicit(path) => (Some(path), None, None),
+            CwdSource::CreateWorktree(branch_name) => {
+                if let Some(ref wt) = self.worktree {
+                    let (path, branch) = wt
+                        .create_worktree(branch_name.as_deref())
+                        .map_err(SessionError::Worktree)?;
+                    (Some(path.clone()), Some(path), Some(branch))
+                } else {
+                    (std::env::current_dir().ok(), None, None)
+                }
+            }
+            CwdSource::ExistingWorktree(path) => {
+                if !path.exists() {
+                    return Err(SessionError::WorktreeNotFound { path });
+                }
+                let branch = self.worktree.as_ref().and_then(|wt| {
+                    wt.list_worktrees().ok().and_then(|list| {
+                        list.into_iter()
+                            .find(|info| info.path == path)
+                            .map(|info| info.branch)
+                    })
+                });
+                (Some(path.clone()), Some(path), branch)
+            }
+        };
+
         // Create session
         let mut session = Session::new(&cmd);
         let id = session.id;
-
-        // Determine working directory, worktree path, and branch name
-        let (cwd, worktree_path, branch) = if let Some(explicit_cwd) = cwd {
-            // Explicit cwd override (no worktree tracking)
-            (Some(explicit_cwd), None, None)
-        } else if let Some(ref wt) = self.worktree {
-            // Create worktree and use its path
-            match wt.create_worktree(branch_name.as_deref()) {
-                Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
-                Err(e) => {
-                    return Err(SessionError::Worktree(e));
-                }
-            }
-        } else {
-            (std::env::current_dir().ok(), None, None)
-        };
-
-        // Track worktree path for cleanup
         session.worktree_path.clone_from(&worktree_path);
 
         // Build environment variables for hooks
@@ -402,18 +425,12 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
             cwd,
             env,
         };
-
         let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
 
         session.status = SessionStatus::Running;
-
-        // Create shutdown channel
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
-
-        // Wrap child in Arc<Mutex> for sharing with reader thread
         let child = Arc::new(Mutex::new(Some(child)));
 
-        // Store session state
         self.sessions.insert(
             id,
             SessionState {
@@ -424,11 +441,23 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
             },
         );
 
-        // Spawn reader thread
         let event_tx = self.event_tx.clone();
         Self::reader_task(id, reader, event_tx, shutdown_rx, child);
 
-        // Emit created event
+        Ok((id, branch))
+    }
+
+    async fn handle_create(
+        &mut self,
+        cmd: String,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+        branch_name: Option<String>,
+        rows: u16,
+        cols: u16,
+    ) -> Result<SessionId, SessionError> {
+        let cwd_source = cwd.map_or(CwdSource::CreateWorktree(branch_name), CwdSource::Explicit);
+        let (id, branch) = self.spawn_session(cmd, args, rows, cols, cwd_source)?;
         let _ = self
             .event_tx
             .send(SessionEvent::Created {
@@ -437,7 +466,6 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
                 auto_input: Vec::new(),
             })
             .await;
-
         Ok(id)
     }
 
@@ -452,74 +480,8 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
         cols: u16,
         auto_input: Vec<AutoInputStep>,
     ) -> Result<SessionId, SessionError> {
-        // Check session limit
-        if self.sessions.len() >= self.max_sessions {
-            return Err(SessionError::LimitReached {
-                max: self.max_sessions,
-            });
-        }
-
-        // Create session
-        let mut session = Session::new(&cmd);
-        let id = session.id;
-
-        // Determine working directory, worktree path, and branch name
-        let (cwd, worktree_path, branch) = if let Some(explicit_cwd) = cwd {
-            (Some(explicit_cwd), None, None)
-        } else if let Some(ref wt) = self.worktree {
-            match wt.create_worktree(branch_name.as_deref()) {
-                Ok((path, branch)) => (Some(path.clone()), Some(path), Some(branch)),
-                Err(e) => {
-                    return Err(SessionError::Worktree(e));
-                }
-            }
-        } else {
-            (std::env::current_dir().ok(), None, None)
-        };
-
-        session.worktree_path.clone_from(&worktree_path);
-
-        // Build environment variables for hooks
-        let mut env = HashMap::new();
-        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
-        if let Some(ref socket_path) = self.socket_path {
-            env.insert(
-                "JINBA_SOCKET_PATH".to_string(),
-                socket_path.display().to_string(),
-            );
-        }
-
-        // Spawn PTY
-        let config = PtyConfig {
-            rows,
-            cols,
-            cmd,
-            args,
-            cwd,
-            env,
-        };
-
-        let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
-
-        session.status = SessionStatus::Running;
-
-        let (shutdown_tx, shutdown_rx) = oneshot::channel();
-        let child = Arc::new(Mutex::new(Some(child)));
-
-        self.sessions.insert(
-            id,
-            SessionState {
-                session,
-                writer: Some(writer),
-                child: Arc::clone(&child),
-                shutdown_tx: Some(shutdown_tx),
-            },
-        );
-
-        let event_tx = self.event_tx.clone();
-        Self::reader_task(id, reader, event_tx, shutdown_rx, child);
-
-        // Emit created event with auto_input for TuiApp to handle
+        let cwd_source = cwd.map_or(CwdSource::CreateWorktree(branch_name), CwdSource::Explicit);
+        let (id, branch) = self.spawn_session(cmd, args, rows, cols, cwd_source)?;
         let _ = self
             .event_tx
             .send(SessionEvent::Created {
@@ -528,7 +490,6 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
                 auto_input,
             })
             .await;
-
         Ok(id)
     }
 
@@ -540,82 +501,13 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
         rows: u16,
         cols: u16,
     ) -> Result<SessionId, SessionError> {
-        // Check session limit
-        if self.sessions.len() >= self.max_sessions {
-            return Err(SessionError::LimitReached {
-                max: self.max_sessions,
-            });
-        }
-
-        // Validate worktree path exists
-        if !worktree_path.exists() {
-            return Err(SessionError::WorktreeNotFound {
-                path: worktree_path,
-            });
-        }
-
-        // Get branch name from worktree info
-        let branch = self.worktree.as_ref().and_then(|wt| {
-            wt.list_worktrees().ok().and_then(|list| {
-                list.into_iter()
-                    .find(|info| info.path == worktree_path)
-                    .map(|info| info.branch)
-            })
-        });
-
-        // Create session with new ID
-        let mut session = Session::new(&cmd);
-        let id = session.id;
-
-        // Track worktree path for cleanup
-        session.worktree_path = Some(worktree_path.clone());
-
-        // Build environment variables for hooks
-        let mut env = HashMap::new();
-        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
-        if let Some(ref socket_path) = self.socket_path {
-            env.insert(
-                "JINBA_SOCKET_PATH".to_string(),
-                socket_path.display().to_string(),
-            );
-        }
-
-        // Spawn PTY with worktree as cwd
-        let config = PtyConfig {
-            rows,
-            cols,
+        let (id, branch) = self.spawn_session(
             cmd,
             args,
-            cwd: Some(worktree_path),
-            env,
-        };
-
-        let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
-
-        session.status = SessionStatus::Running;
-
-        // Create shutdown channel
-        let (shutdown_tx, shutdown_rx) = oneshot::channel();
-
-        // Wrap child in Arc<Mutex> for sharing with reader thread
-        let child = Arc::new(Mutex::new(Some(child)));
-
-        // Store session state
-        self.sessions.insert(
-            id,
-            SessionState {
-                session,
-                writer: Some(writer),
-                child: Arc::clone(&child),
-                shutdown_tx: Some(shutdown_tx),
-            },
-        );
-
-        // Spawn reader thread
-        let event_tx = self.event_tx.clone();
-        Self::reader_task(id, reader, event_tx, shutdown_rx, child);
-
-        // Emit created event
+            rows,
+            cols,
+            CwdSource::ExistingWorktree(worktree_path),
+        )?;
         let _ = self
             .event_tx
             .send(SessionEvent::Created {
@@ -624,7 +516,6 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
                 auto_input: Vec::new(),
             })
             .await;
-
         Ok(id)
     }
 
@@ -774,8 +665,18 @@ mod tests {
     use crate::github::mock::MockGitHubClient;
     use crate::session::pty::mock::MockPty;
     use crate::worktree::mock::MockWorktreeManager;
+    use rstest::rstest;
 
     type TestManager = SessionManager<MockPty, MockWorktreeManager, MockGitHubClient>;
+
+    /// Worktree operation types for parametrized testing
+    #[derive(Debug, Clone, Copy)]
+    enum WorktreeOp {
+        Delete,
+        Pull,
+        Fetch,
+        Status,
+    }
 
     fn create_test_manager(pty: MockPty, event_tx: mpsc::Sender<SessionEvent>) -> TestManager {
         SessionManager::new(
@@ -819,6 +720,113 @@ mod tests {
             event_tx,
             MockGitHubClient::new(),
         )
+    }
+
+    /// Send worktree command and get result
+    async fn send_worktree_command(
+        cmd_tx: &mpsc::Sender<SessionCommand>,
+        op: WorktreeOp,
+        path: PathBuf,
+    ) -> Result<(), SessionError> {
+        match op {
+            WorktreeOp::Delete => {
+                let (response_tx, response_rx) = oneshot::channel();
+                cmd_tx
+                    .send(SessionCommand::DeleteWorktree { path, response_tx })
+                    .await
+                    .expect("send failed");
+                response_rx.await.expect("response failed")
+            }
+            WorktreeOp::Pull => {
+                let (response_tx, response_rx) = oneshot::channel();
+                cmd_tx
+                    .send(SessionCommand::PullWorktree { path, response_tx })
+                    .await
+                    .expect("send failed");
+                response_rx.await.expect("response failed")
+            }
+            WorktreeOp::Fetch => {
+                let (response_tx, response_rx) = oneshot::channel();
+                cmd_tx
+                    .send(SessionCommand::FetchWorktree { path, response_tx })
+                    .await
+                    .expect("send failed");
+                response_rx.await.expect("response failed")
+            }
+            WorktreeOp::Status => {
+                let (response_tx, response_rx) = oneshot::channel();
+                cmd_tx
+                    .send(SessionCommand::GetWorktreeStatus { path, response_tx })
+                    .await
+                    .expect("send failed");
+                response_rx.await.expect("response failed").map(|_| ())
+            }
+        }
+    }
+
+    #[rstest]
+    #[case(WorktreeOp::Delete)]
+    #[case(WorktreeOp::Pull)]
+    #[case(WorktreeOp::Fetch)]
+    #[case(WorktreeOp::Status)]
+    #[tokio::test]
+    async fn worktree_op_success(#[case] op: WorktreeOp) {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let (worktree_path, _branch) = wt
+            .create_worktree(Some("test-branch"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let result = send_worktree_command(&cmd_tx, op, worktree_path).await;
+        assert!(result.is_ok(), "{op:?} should succeed: {result:?}");
+    }
+
+    #[rstest]
+    #[case(WorktreeOp::Delete)]
+    #[case(WorktreeOp::Pull)]
+    #[case(WorktreeOp::Fetch)]
+    #[case(WorktreeOp::Status)]
+    #[tokio::test]
+    async fn worktree_op_not_found(#[case] op: WorktreeOp) {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let result = send_worktree_command(&cmd_tx, op, PathBuf::from("/nonexistent/path")).await;
+        assert!(result.is_err(), "{op:?} should fail for non-existent path");
+    }
+
+    #[rstest]
+    #[case(WorktreeOp::Delete)]
+    #[case(WorktreeOp::Pull)]
+    #[case(WorktreeOp::Fetch)]
+    #[case(WorktreeOp::Status)]
+    #[tokio::test]
+    async fn worktree_op_no_manager(#[case] op: WorktreeOp) {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let result = send_worktree_command(&cmd_tx, op, PathBuf::from("/any/path")).await;
+        assert!(
+            matches!(result, Err(SessionError::WorktreeNotConfigured)),
+            "{op:?} should fail with WorktreeNotConfigured: {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1428,156 +1436,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_worktree_success() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        // Pre-create a worktree entry
-        let (worktree_path, _branch) = wt
-            .create_worktree(Some("test-branch"))
-            .expect("create worktree");
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::DeleteWorktree {
-                path: worktree_path,
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn delete_worktree_not_found() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::DeleteWorktree {
-                path: PathBuf::from("/nonexistent/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn delete_worktree_no_manager() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let manager = create_test_manager(pty, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::DeleteWorktree {
-                path: PathBuf::from("/any/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
-    }
-
-    #[tokio::test]
-    async fn pull_worktree_success() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        // Pre-create a worktree entry
-        let (worktree_path, _branch) = wt
-            .create_worktree(Some("test-branch"))
-            .expect("create worktree");
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::PullWorktree {
-                path: worktree_path,
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn pull_worktree_not_found() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::PullWorktree {
-                path: PathBuf::from("/nonexistent/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn pull_worktree_no_manager() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let manager = create_test_manager(pty, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::PullWorktree {
-                path: PathBuf::from("/any/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
-    }
-
-    #[tokio::test]
     async fn list_worktrees_with_manager() {
         let (event_tx, _event_rx) = mpsc::channel(16);
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
@@ -1721,161 +1579,6 @@ mod tests {
         .await;
 
         assert!(matches!(timeout, Ok(true)));
-    }
-
-    #[tokio::test]
-    async fn fetch_worktree_success() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        // Pre-create a worktree entry
-        let (worktree_path, _branch) = wt
-            .create_worktree(Some("test-branch"))
-            .expect("create worktree");
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::FetchWorktree {
-                path: worktree_path,
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn fetch_worktree_not_found() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::FetchWorktree {
-                path: PathBuf::from("/nonexistent/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn fetch_worktree_no_manager() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let manager = create_test_manager(pty, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::FetchWorktree {
-                path: PathBuf::from("/any/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
-    }
-
-    #[tokio::test]
-    async fn get_worktree_status_success() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        // Pre-create a worktree entry
-        let (worktree_path, _branch) = wt
-            .create_worktree(Some("test-branch"))
-            .expect("create worktree");
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::GetWorktreeStatus {
-                path: worktree_path,
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_ok());
-        let status = result.unwrap();
-        // MockWorktreeManager returns default status
-        assert!(!status.dirty);
-        assert_eq!(status.ahead, 0);
-        assert_eq!(status.behind, 0);
-    }
-
-    #[tokio::test]
-    async fn get_worktree_status_not_found() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::GetWorktreeStatus {
-                path: PathBuf::from("/nonexistent/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn get_worktree_status_no_manager() {
-        let (event_tx, _event_rx) = mpsc::channel(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel(16);
-
-        let pty = MockPty::new();
-        let manager = create_test_manager(pty, event_tx);
-
-        tokio::spawn(manager.run(cmd_rx));
-
-        let (response_tx, response_rx) = oneshot::channel();
-        cmd_tx
-            .send(SessionCommand::GetWorktreeStatus {
-                path: PathBuf::from("/any/path"),
-                response_tx,
-            })
-            .await
-            .expect("send failed");
-
-        let result = response_rx.await.expect("response failed");
-        assert!(matches!(result, Err(SessionError::WorktreeNotConfigured)));
     }
 
     #[test]

@@ -45,6 +45,7 @@ vt100 = "0.15"
 
 [dev-dependencies]
 insta = "1.41"
+rstest = "0.26.1"
 serial_test = "3"
 tempfile = "3.24.0"
 tokio-test = "0.4.5"
