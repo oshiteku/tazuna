@@ -31,12 +31,9 @@ Comment on issue via `gh issue comment` after each logical step:
 - Write clear commit messages
 - One logical change per commit (separate concerns)
 
-## CI/CD
-
-### Local Check (CI準拠)
+## Local Check (CI準拠)
 
 ```bash
-prek run --all-files  # fmt, clippy, typos, etc.
 cargo build
 cargo test
 cargo tarpaulin --skip-clean --fail-under 85
