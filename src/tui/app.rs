@@ -836,6 +836,18 @@ impl TuiApp {
                 }
                 self.popup_state.loading = WorktreeLoadingState::Idle;
             }
+            SessionEvent::HookReceived { event } => {
+                // Increment notification count for attention events
+                if event.requires_attention() {
+                    self.notifications += 1;
+                }
+                // Log event for debugging
+                tracing::debug!(
+                    "Received hook event: {:?} from session {}",
+                    event.event_type,
+                    event.session_id
+                );
+            }
         }
     }
 

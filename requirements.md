@@ -28,7 +28,7 @@ jinba is a TUI tool for managing multiple Claude Code sessions in parallel. It e
 | TUI Backend | crossterm |
 | Terminal Emulation | portable_pty |
 | Async Runtime | tokio |
-| OS Notifications | notify-rust |
+| CLI Framework | clap |
 | Configuration File Format | TOML |
 | Log Format | Plain text |
 
@@ -107,14 +107,15 @@ Recommend users add `.jinba/` to `.gitignore`.
 
 #### 3.4.1 Notification Methods
 
-Support all of the following:
+Support the following:
 
 | Method | Description | Implementation |
 |--------|-------------|----------------|
-| OS Notification | Desktop notification | notify-rust |
-| Sound / Terminal Bell | Audio notification | Bell character output |
+| Terminal Bell | Audio notification | Bell character output (\x07) |
 | Status Bar | Badge/indicator display within TUI | ratatui |
 | External Webhook | HTTP POST to Slack, Discord, etc. | reqwest |
+
+Note: OS notification support planned for separate issue.
 
 #### 3.4.2 Claude Code hooks Integration
 
@@ -137,12 +138,12 @@ All hooks events are supported:
 
 ##### Implementation Method
 
-1. jinba auto-generates hooks scripts in `.jinba/hooks/` when creating a session
-2. Scripts notify jinba main process via IPC:
-   - Linux/macOS: Unix socket
-   - WSL: Named pipe
-3. Auto-configure Claude Code's `.claude/settings.json` (or merge with existing settings)
-4. Forward hooks stdin JSON data directly to jinba
+1. jinba auto-configures worktree/.claude/settings.json with hooks
+2. Hooks invoke `jinba notify` subcommand directly
+3. `jinba notify` reads stdin JSON, sends to main process via Unix socket (Linux/macOS/WSL)
+4. Environment variables set per session:
+   - `JINBA_SESSION_ID`: Session identifier
+   - `JINBA_SOCKET_PATH`: Unix socket path
 
 #### 3.4.3 Notification Filtering
 
@@ -199,8 +200,6 @@ base_path = "~/.jinba/worktrees"        # Base path for worktrees (supports ~ ex
 
 # Notification settings
 [notification]
-os_notify = true
-sound = true
 terminal_bell = true
 
 [notification.webhook]
@@ -226,7 +225,7 @@ default_args = []
 
 - Detect abnormal termination of Claude Code and notify user
 - Appropriate error messages on git worktree creation failure
-- Fallback on hooks script generation failure
+- Fallback on hooks configuration failure
 
 ## 6. Key Bindings (Draft)
 
@@ -266,14 +265,14 @@ default_args = []
 │                                                         │
 │  ┌─────────────────────────────────────────────────┐   │
 │  │              Hooks IPC Server                    │   │
-│  │         (Unix Socket / Named Pipe)               │   │
+│  │              (Unix Socket)                       │   │
 │  └─────────────────────────────────────────────────┘   │
 │                          │                              │
 │  ┌───────────────────────▼─────────────────────────┐   │
 │  │              Notification Manager                │   │
-│  │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌───────┐  │   │
-│  │  │OS Notify│ │  Sound  │ │ Status  │ │Webhook│  │   │
-│  │  └─────────┘ └─────────┘ └─────────┘ └───────┘  │   │
+│  │  ┌─────────┐ ┌─────────┐ ┌─────────────────┐    │   │
+│  │  │  Bell   │ │ Status  │ │     Webhook     │    │   │
+│  │  └─────────┘ └─────────┘ └─────────────────┘    │   │
 │  └─────────────────────────────────────────────────┘   │
 │                                                         │
 │  ┌─────────────────────────────────────────────────┐   │
@@ -304,6 +303,7 @@ default_args = []
 The following are not included in the initial scope but may be considered in the future:
 
 - Windows native support
+- OS notifications (notify-rust) - see separate issue
 - Token usage visualization (real-time graphs, bar charts)
 - Theme/color scheme customization
 - Key binding customization
@@ -367,8 +367,8 @@ Single crate with module division:
 jinba/
 ├── Cargo.toml
 ├── src/
-│   ├── main.rs           # Entry point
-│   ├── app.rs            # Overall application control
+│   ├── main.rs           # Entry point (CLI dispatch)
+│   ├── cli.rs            # CLI definitions (clap)
 │   ├── config/           # Configuration file loading
 │   ├── session/          # Session management
 │   │   ├── mod.rs
@@ -377,13 +377,12 @@ jinba/
 │   ├── worktree/         # git worktree integration
 │   ├── hooks/            # Claude Code hooks integration
 │   │   ├── mod.rs
-│   │   ├── ipc.rs        # Unix Socket / Named Pipe
-│   │   └── script.rs     # hooks script generation
+│   │   ├── ipc.rs        # Unix Socket server/client
+│   │   └── settings.rs   # settings.json configuration
 │   ├── notification/     # Notification features
 │   │   ├── mod.rs
-│   │   ├── os.rs         # OS notifications
 │   │   ├── webhook.rs    # HTTP webhook
-│   │   └── sound.rs      # Bell sound
+│   │   └── bell.rs       # Terminal bell
 │   ├── tui/              # TUI related
 │   │   ├── mod.rs
 │   │   ├── app.rs        # TUI application

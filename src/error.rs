@@ -135,6 +135,22 @@ pub enum HooksError {
     /// Script generation failure
     #[error("failed to generate hooks script: {0}")]
     ScriptGenFailed(#[source] std::io::Error),
+
+    /// JSON parse failure
+    #[error("failed to parse hook event: {0}")]
+    ParseFailed(String),
+
+    /// Missing environment variable
+    #[error("missing environment variable: {0}")]
+    MissingEnv(String),
+
+    /// Socket not found
+    #[error("socket not found: {}", .0.display())]
+    SocketNotFound(PathBuf),
+
+    /// Invalid session ID
+    #[error("invalid session ID: {0}")]
+    InvalidSessionId(String),
 }
 
 /// Notification-related errors

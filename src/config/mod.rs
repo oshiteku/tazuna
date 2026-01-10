@@ -60,10 +60,6 @@ pub struct WorktreeConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationConfig {
-    /// Enable OS notifications
-    pub os_notify: bool,
-    /// Enable sound
-    pub sound: bool,
     /// Enable terminal bell
     pub terminal_bell: bool,
     /// Webhook settings
@@ -116,8 +112,6 @@ impl Default for WorktreeConfig {
 impl Default for NotificationConfig {
     fn default() -> Self {
         Self {
-            os_notify: true,
-            sound: true,
             terminal_bell: true,
             webhook: WebhookConfig::default(),
         }
@@ -199,8 +193,6 @@ mod tests {
         assert!(!config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "jinba/");
         assert_eq!(config.worktree.base_path, "~/.jinba/worktrees");
-        assert!(config.notification.os_notify);
-        assert!(config.notification.sound);
         assert!(config.notification.terminal_bell);
         assert!(!config.notification.webhook.enabled);
         assert!(config.notification.webhook.url.is_empty());
@@ -233,8 +225,6 @@ mod tests {
             base_path = "/custom/worktrees"
 
             [notification]
-            os_notify = false
-            sound = false
             terminal_bell = true
 
             [notification.webhook]
@@ -252,8 +242,6 @@ mod tests {
         assert!(config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "feature/");
         assert_eq!(config.worktree.base_path, "/custom/worktrees");
-        assert!(!config.notification.os_notify);
-        assert!(!config.notification.sound);
         assert!(config.notification.terminal_bell);
         assert!(config.notification.webhook.enabled);
         assert_eq!(config.notification.webhook.url, "https://hooks.example.com");

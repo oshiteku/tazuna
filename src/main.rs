@@ -2,9 +2,10 @@
 //!
 //! TUI tool for managing multiple Claude Code sessions in parallel.
 
-use std::io::{Stdout, stdout};
+use std::io::{Read, Stdout, stdout};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use clap::Parser;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
@@ -13,8 +14,12 @@ use crossterm::{
 use ratatui::{Terminal, backend::CrosstermBackend};
 use tokio::sync::mpsc;
 
+use jinba::session::{SessionEvent, SessionId};
 use jinba::tui::TuiApp;
-use jinba::{Config, NativePty, NativeWorktreeManager, SessionManager};
+use jinba::{
+    Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativePty, NativeWorktreeManager,
+    SessionManager, default_socket_path,
+};
 
 /// Guard to ensure terminal cleanup on drop
 struct TerminalGuard {
@@ -39,6 +44,51 @@ impl Drop for TerminalGuard {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Some(Commands::Notify) => run_notify().await,
+        None => run_tui().await,
+    }
+}
+
+/// Run the notify subcommand
+///
+/// Called by Claude Code hooks. Reads JSON from stdin and sends to main process.
+async fn run_notify() -> Result<()> {
+    // Read JSON from stdin
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .context("failed to read from stdin")?;
+
+    // Parse JSON payload
+    let payload: serde_json::Value =
+        serde_json::from_str(&input).context("failed to parse JSON from stdin")?;
+
+    // Get session ID from environment
+    let session_id_str = std::env::var("JINBA_SESSION_ID")
+        .context("JINBA_SESSION_ID environment variable not set")?;
+    let session_id: SessionId = session_id_str
+        .parse()
+        .context("failed to parse JINBA_SESSION_ID")?;
+
+    // Create hook event
+    let event =
+        HookEvent::from_payload(session_id, payload).context("failed to create hook event")?;
+
+    // Send to main process via Unix socket
+    let client = HooksClient::from_env().context("failed to create hooks client")?;
+    client
+        .send(&event)
+        .await
+        .context("failed to send hook event")?;
+
+    Ok(())
+}
+
+/// Run the TUI application
+async fn run_tui() -> Result<()> {
     // Initialize tracing
     tracing_subscriber::fmt::init();
 
@@ -49,6 +99,23 @@ async fn main() -> Result<()> {
     let (event_tx, event_rx) = mpsc::channel(256);
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
 
+    // Setup hooks IPC server
+    let (hook_tx, mut hook_rx) = mpsc::channel(64);
+    let socket_path = default_socket_path();
+    let hooks_server =
+        HooksServer::new(&socket_path, hook_tx).context("failed to create hooks server")?;
+    tokio::spawn(hooks_server.run());
+
+    // Forward hook events to session event channel
+    let event_tx_clone = event_tx.clone();
+    tokio::spawn(async move {
+        while let Some(event) = hook_rx.recv().await {
+            let _ = event_tx_clone
+                .send(SessionEvent::HookReceived { event })
+                .await;
+        }
+    });
+
     // Create PTY handle
     let pty = NativePty::new();
 
@@ -57,7 +124,7 @@ async fn main() -> Result<()> {
     let worktree = NativeWorktreeManager::discover(config.worktree.clone()).ok();
 
     // Spawn SessionManager in background
-    let manager = SessionManager::new(
+    let mut manager = SessionManager::new(
         config.session.max_sessions,
         pty,
         worktree,
@@ -65,6 +132,7 @@ async fn main() -> Result<()> {
         config.worktree.pull_strategy,
         event_tx,
     );
+    manager.set_socket_path(socket_path);
     tokio::spawn(manager.run(cmd_rx));
 
     // Setup terminal with cleanup guard

@@ -8,8 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot};
 
+use tracing::warn;
+
 use crate::config::PullStrategy;
 use crate::error::SessionError;
+use crate::hooks::configure_hooks;
 use crate::session::osc::OscParser;
 use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
 use crate::session::{Session, SessionId, SessionStatus};
@@ -182,6 +185,11 @@ pub enum SessionEvent {
         /// Result of the pull operation
         result: Result<(), String>,
     },
+    /// Hook event received from Claude Code
+    HookReceived {
+        /// Hook event
+        event: crate::hooks::HookEvent,
+    },
 }
 
 /// Internal session state
@@ -201,6 +209,8 @@ pub struct SessionManager<P: PtyHandle, W: WorktreeManager> {
     auto_cleanup: bool,
     pull_strategy: PullStrategy,
     event_tx: mpsc::Sender<SessionEvent>,
+    /// Socket path for hooks IPC (None = hooks disabled)
+    socket_path: Option<PathBuf>,
 }
 
 impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> {
@@ -222,7 +232,13 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             auto_cleanup,
             pull_strategy,
             event_tx,
+            socket_path: None,
         }
+    }
+
+    /// Set socket path for hooks IPC
+    pub fn set_socket_path(&mut self, path: PathBuf) {
+        self.socket_path = Some(path);
     }
 
     /// Run main event loop
@@ -429,7 +445,24 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         };
 
         // Track worktree path for cleanup
-        session.worktree_path = worktree_path;
+        session.worktree_path.clone_from(&worktree_path);
+
+        // Configure hooks in worktree if available
+        if let Some(ref wt_path) = worktree_path
+            && let Err(e) = configure_hooks(wt_path)
+        {
+            warn!("Failed to configure hooks: {e}");
+        }
+
+        // Build environment variables for hooks
+        let mut env = HashMap::new();
+        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
+        if let Some(ref socket_path) = self.socket_path {
+            env.insert(
+                "JINBA_SOCKET_PATH".to_string(),
+                socket_path.display().to_string(),
+            );
+        }
 
         // Spawn PTY
         let config = PtyConfig {
@@ -438,7 +471,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             cmd,
             args,
             cwd,
-            ..Default::default()
+            env,
         };
 
         let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
@@ -513,6 +546,21 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         // Track worktree path for cleanup
         session.worktree_path = Some(worktree_path.clone());
 
+        // Configure hooks in worktree
+        if let Err(e) = configure_hooks(&worktree_path) {
+            warn!("Failed to configure hooks: {e}");
+        }
+
+        // Build environment variables for hooks
+        let mut env = HashMap::new();
+        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
+        if let Some(ref socket_path) = self.socket_path {
+            env.insert(
+                "JINBA_SOCKET_PATH".to_string(),
+                socket_path.display().to_string(),
+            );
+        }
+
         // Spawn PTY with worktree as cwd
         let config = PtyConfig {
             rows,
@@ -520,7 +568,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             cmd,
             args,
             cwd: Some(worktree_path),
-            ..Default::default()
+            env,
         };
 
         let (reader, writer, child) = self.pty.spawn(&config).map_err(SessionError::PtyCreation)?;
