@@ -3,6 +3,9 @@
 //! Contains state machine, actions, and main application logic.
 
 mod action;
+mod handlers;
+mod input;
+mod render;
 mod state;
 mod tuiapp;
 
