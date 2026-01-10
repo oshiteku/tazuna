@@ -36,8 +36,7 @@ Comment on issue via `gh issue comment` after each logical step:
 ### Local Check (CI準拠)
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
+prek run --all-files  # fmt, clippy, typos, etc.
 cargo build
 cargo test
 cargo tarpaulin --skip-clean --fail-under 80
