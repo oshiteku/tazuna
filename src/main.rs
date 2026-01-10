@@ -144,7 +144,11 @@ async fn run_tui() -> Result<()> {
     let size = terminal.size()?;
 
     // Create TUI app
-    let mut app = TuiApp::new(cmd_tx, config.session.max_sessions);
+    let mut app = TuiApp::new(
+        cmd_tx,
+        config.session.max_sessions,
+        config.notification.terminal_bell,
+    );
     app.set_size(size.height.saturating_sub(2), size.width); // Account for tab bar and status bar
 
     // Run TUI

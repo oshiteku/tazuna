@@ -17,6 +17,7 @@ use ratatui::{
 use tokio::sync::mpsc;
 
 use crate::error::SessionError;
+use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
     ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState,
@@ -158,6 +159,8 @@ pub struct TuiApp {
     quit_selected_yes: bool,
     /// Notification count (placeholder for hooks integration)
     notifications: usize,
+    /// Terminal bell enabled
+    terminal_bell: bool,
     /// Scroll offset per session
     scroll_offsets: HashMap<SessionId, usize>,
     /// Should quit flag
@@ -167,7 +170,11 @@ pub struct TuiApp {
 impl TuiApp {
     /// Create new TUI application
     #[must_use]
-    pub fn new(cmd_tx: mpsc::Sender<SessionCommand>, max_sessions: usize) -> Self {
+    pub fn new(
+        cmd_tx: mpsc::Sender<SessionCommand>,
+        max_sessions: usize,
+        terminal_bell: bool,
+    ) -> Self {
         Self {
             state: AppState::Normal,
             sessions: Vec::new(),
@@ -180,6 +187,7 @@ impl TuiApp {
             worktrees: Vec::new(),
             quit_selected_yes: false,
             notifications: 0,
+            terminal_bell,
             scroll_offsets: HashMap::new(),
             should_quit: false,
         }
@@ -840,6 +848,12 @@ impl TuiApp {
                 // Increment notification count for attention events
                 if event.requires_attention() {
                     self.notifications += 1;
+                    // Ring bell if enabled
+                    if self.terminal_bell
+                        && let Err(e) = TerminalBell::ring()
+                    {
+                        tracing::warn!("Failed to ring bell: {}", e);
+                    }
                 }
                 // Log event for debugging
                 tracing::debug!(
@@ -983,7 +997,7 @@ mod tests {
 
     fn create_test_app() -> (TuiApp, mpsc::Receiver<SessionCommand>) {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
-        let app = TuiApp::new(cmd_tx, 10);
+        let app = TuiApp::new(cmd_tx, 10, false); // Disable bell in tests
         (app, cmd_rx)
     }
 
