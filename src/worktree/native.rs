@@ -367,6 +367,7 @@ impl WorktreeManager for NativeWorktreeManager {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use rstest::rstest;
     use serial_test::serial;
     use std::process::Command;
     use tempfile::TempDir;
@@ -412,34 +413,17 @@ mod tests {
         assert!(matches!(result, Err(WorktreeError::NotGitRepo(_))));
     }
 
-    #[test]
-    fn expand_tilde_absolute_path() {
-        // Test that absolute paths are used as-is (line 19 fallback)
+    #[rstest]
+    #[case("/tmp/jinba-test-worktrees", "/tmp/jinba-test-worktrees")]
+    #[case("relative/path", "relative/path")]
+    fn expand_tilde_path_passthrough(#[case] input: &str, #[case] expected: &str) {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig {
-            base_path: "/tmp/jinba-test-worktrees".to_string(),
+            base_path: input.to_string(),
             ..Default::default()
         };
         let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
-
-        // base_path should be the absolute path we specified
-        assert_eq!(
-            manager.base_path(),
-            &PathBuf::from("/tmp/jinba-test-worktrees")
-        );
-    }
-
-    #[test]
-    fn expand_tilde_relative_path() {
-        // Test relative path (no tilde, line 19)
-        let temp_dir = setup_git_repo();
-        let config = WorktreeConfig {
-            base_path: "relative/path".to_string(),
-            ..Default::default()
-        };
-        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
-
-        assert_eq!(manager.base_path(), &PathBuf::from("relative/path"));
+        assert_eq!(manager.base_path(), &PathBuf::from(expected));
     }
 
     #[test]
@@ -527,14 +511,27 @@ mod tests {
     }
 
     #[test]
-    fn remove_worktree_not_found() {
+    fn operations_on_nonexistent_path_return_not_found() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
         let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+        let bad_path = Path::new("/nonexistent/path");
 
-        let result = manager.remove_worktree(Path::new("/nonexistent/path"));
+        // All path-based operations should return WorktreeNotFound
         assert!(matches!(
-            result,
+            manager.remove_worktree(bad_path),
+            Err(WorktreeError::WorktreeNotFound { .. })
+        ));
+        assert!(matches!(
+            manager.git_pull(bad_path, PullStrategy::Merge),
+            Err(WorktreeError::WorktreeNotFound { .. })
+        ));
+        assert!(matches!(
+            manager.get_status(bad_path),
+            Err(WorktreeError::WorktreeNotFound { .. })
+        ));
+        assert!(matches!(
+            manager.git_fetch(bad_path),
             Err(WorktreeError::WorktreeNotFound { .. })
         ));
     }
@@ -590,19 +587,6 @@ mod tests {
         let worktrees = manager.list_worktrees().unwrap();
         let wt = worktrees.iter().find(|w| w.branch.starts_with("wt/"));
         assert!(wt.is_some(), "Expected worktree with branch prefix 'wt/'");
-    }
-
-    #[test]
-    fn git_pull_worktree_not_found() {
-        let temp_dir = setup_git_repo();
-        let config = WorktreeConfig::default();
-        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
-
-        let result = manager.git_pull(Path::new("/nonexistent/path"), PullStrategy::Merge);
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreeNotFound { .. })
-        ));
     }
 
     #[test]
@@ -702,64 +686,42 @@ mod tests {
 
     // === Parsing function tests ===
 
-    #[test]
-    fn parse_git_status_dirty_empty() {
-        assert!(!parse_git_status_dirty(""));
-        assert!(!parse_git_status_dirty("   "));
-        assert!(!parse_git_status_dirty("\n"));
+    #[rstest]
+    #[case("", false)]
+    #[case("   ", false)]
+    #[case("\n", false)]
+    #[case(" M file.rs", true)]
+    #[case("M  file.rs\n", true)]
+    #[case("?? newfile.txt", true)]
+    #[case("A  staged.rs\n M modified.rs", true)]
+    fn parse_git_status_dirty_cases(#[case] input: &str, #[case] expected: bool) {
+        assert_eq!(parse_git_status_dirty(input), expected);
     }
 
-    #[test]
-    fn parse_git_status_dirty_modified() {
-        assert!(parse_git_status_dirty(" M file.rs"));
-        assert!(parse_git_status_dirty("M  file.rs\n"));
-        assert!(parse_git_status_dirty("?? newfile.txt"));
-        assert!(parse_git_status_dirty("A  staged.rs\n M modified.rs"));
+    #[rstest]
+    #[case("HEAD", true)]
+    #[case("HEAD\n", true)]
+    #[case("  HEAD  ", true)]
+    #[case("main", false)]
+    #[case("feature/branch", false)]
+    #[case("jinba/session-123", false)]
+    fn parse_git_detached_cases(#[case] input: &str, #[case] expected: bool) {
+        assert_eq!(parse_git_detached(input), expected);
     }
 
-    #[test]
-    fn parse_git_detached_true() {
-        assert!(parse_git_detached("HEAD"));
-        assert!(parse_git_detached("HEAD\n"));
-        assert!(parse_git_detached("  HEAD  "));
-    }
-
-    #[test]
-    fn parse_git_detached_false() {
-        assert!(!parse_git_detached("main"));
-        assert!(!parse_git_detached("feature/branch"));
-        assert!(!parse_git_detached("jinba/session-123"));
-    }
-
-    #[test]
-    fn parse_rev_list_count_valid() {
-        assert_eq!(parse_rev_list_count("0"), 0);
-        assert_eq!(parse_rev_list_count("5"), 5);
-        assert_eq!(parse_rev_list_count("123\n"), 123);
-        assert_eq!(parse_rev_list_count("  42  "), 42);
-    }
-
-    #[test]
-    fn parse_rev_list_count_invalid() {
-        assert_eq!(parse_rev_list_count(""), 0);
-        assert_eq!(parse_rev_list_count("not a number"), 0);
-        assert_eq!(parse_rev_list_count("-1"), 0); // u32 cannot be negative
+    #[rstest]
+    #[case("0", 0)]
+    #[case("5", 5)]
+    #[case("123\n", 123)]
+    #[case("  42  ", 42)]
+    #[case("", 0)]
+    #[case("not a number", 0)]
+    #[case("-1", 0)]
+    fn parse_rev_list_count_cases(#[case] input: &str, #[case] expected: u32) {
+        assert_eq!(parse_rev_list_count(input), expected);
     }
 
     // === get_status tests ===
-
-    #[test]
-    fn get_status_path_not_found() {
-        let temp_dir = setup_git_repo();
-        let config = WorktreeConfig::default();
-        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
-
-        let result = manager.get_status(Path::new("/nonexistent/path"));
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreeNotFound { .. })
-        ));
-    }
 
     #[test]
     fn get_status_clean_worktree() {
@@ -805,19 +767,6 @@ mod tests {
     }
 
     // === git_fetch tests ===
-
-    #[test]
-    fn git_fetch_path_not_found() {
-        let temp_dir = setup_git_repo();
-        let config = WorktreeConfig::default();
-        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
-
-        let result = manager.git_fetch(Path::new("/nonexistent/path"));
-        assert!(matches!(
-            result,
-            Err(WorktreeError::WorktreeNotFound { .. })
-        ));
-    }
 
     #[test]
     fn git_fetch_no_remote() {
