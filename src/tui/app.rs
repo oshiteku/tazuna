@@ -508,12 +508,13 @@ impl TuiApp {
     }
 
     /// Handle key event in issues section
-    #[allow(clippy::unused_self)]
     fn handle_key_issue_section(&mut self, key: KeyEvent) -> Option<AppAction> {
         match key.code {
             KeyCode::Up => Some(AppAction::SelectPrev),
             KeyCode::Down => Some(AppAction::SelectNext),
-            // Enter on issue will be handled in Phase 6 (start issue work flow)
+            KeyCode::Enter => self
+                .selected_issue()
+                .map(|i| AppAction::SelectIssue { number: i.number }),
             _ => None,
         }
     }
@@ -582,6 +583,14 @@ impl TuiApp {
             .and_then(|idx| self.worktrees.get(idx))
     }
 
+    /// Get selected issue item (if any)
+    fn selected_issue(&self) -> Option<&IssueItem> {
+        self.popup_state
+            .issue_list
+            .selected()
+            .and_then(|idx| self.issues.get(idx))
+    }
+
     /// Handle Enter for current popup section (Ctrl-m dispatch)
     fn handle_enter_for_section(&self) -> Option<AppAction> {
         match self.popup_state.section {
@@ -598,8 +607,9 @@ impl TuiApp {
             PopupSection::Worktrees => self.selected_worktree().map(|w| AppAction::AdoptWorktree {
                 path: w.path.clone(),
             }),
-            // Issue selection will be handled in Phase 6
-            PopupSection::Issues => None,
+            PopupSection::Issues => self
+                .selected_issue()
+                .map(|i| AppAction::SelectIssue { number: i.number }),
         }
     }
 
