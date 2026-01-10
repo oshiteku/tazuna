@@ -46,13 +46,44 @@ impl TuiApp {
         }
     }
 
-    /// Transition to error popup state
+    /// Transition to error popup state (legacy)
     pub(super) fn show_error(&mut self, message: String) {
         let from_popup = matches!(self.state, AppState::WorkspacePopup);
         self.state = AppState::ErrorPopup {
             message,
             from_popup,
         };
+    }
+
+    /// Context-aware error transition
+    pub(super) fn transition_to_error(&mut self, message: String) {
+        use super::state::FlowContext;
+        let from_popup = !matches!(self.state.flow_context(), FlowContext::Normal);
+        self.state = AppState::ErrorPopup {
+            message,
+            from_popup,
+        };
+    }
+
+    /// Return to base state after error/popup dismissal
+    pub(super) fn return_to_base(&mut self) {
+        use super::state::FlowContext;
+        self.state = match self.state.flow_context() {
+            FlowContext::IssueFlow | FlowContext::WorkspaceFlow => AppState::WorkspacePopup,
+            FlowContext::Normal => AppState::Normal,
+        };
+        self.cleanup_flow_state();
+    }
+
+    /// Reset transient flow state
+    pub(super) fn cleanup_flow_state(&mut self) {
+        self.action_select_state = crate::tui::popup::ActionSelectPopupState::new();
+    }
+
+    /// Cancel issue flow and return to workspace popup
+    pub(super) fn cancel_issue_flow(&mut self) {
+        self.cleanup_flow_state();
+        self.state = AppState::WorkspacePopup;
     }
 
     /// Create session with optional branch name
@@ -419,12 +450,11 @@ impl TuiApp {
                     self.action_select_state.list_state.select(Some(0));
                 }
                 Ok(_) => {
-                    self.show_error("No action choices generated".to_string());
-                    self.state = AppState::Normal;
+                    // Use transition_to_error to preserve flow context
+                    self.transition_to_error("No action choices generated".to_string());
                 }
                 Err(e) => {
-                    self.show_error(format!("Failed to generate actions: {e}"));
-                    self.state = AppState::Normal;
+                    self.transition_to_error(format!("Failed to generate actions: {e}"));
                 }
             },
         }

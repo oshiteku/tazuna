@@ -5,6 +5,17 @@
 use crate::session::{SessionId, SessionStatus};
 use crate::tui::popup::LoadingOperation;
 
+/// Flow context for error recovery transitions
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowContext {
+    /// Base state
+    Normal,
+    /// Workspace popup flow
+    WorkspaceFlow,
+    /// Issue selection flow
+    IssueFlow,
+}
+
 /// Application state machine
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AppState {
@@ -54,6 +65,29 @@ pub enum AppState {
     },
 }
 
+impl AppState {
+    /// Determine flow context for error recovery
+    #[must_use]
+    pub fn flow_context(&self) -> FlowContext {
+        match self {
+            Self::Normal | Self::ConfirmQuit | Self::SessionTerminatedPopup { .. } => {
+                FlowContext::Normal
+            }
+            Self::WorkspacePopup => FlowContext::WorkspaceFlow,
+            Self::IssueLoading { .. }
+            | Self::ActionSelectPopup { .. }
+            | Self::ConfirmPermissions { .. } => FlowContext::IssueFlow,
+            Self::ErrorPopup { from_popup, .. } => {
+                if *from_popup {
+                    FlowContext::WorkspaceFlow
+                } else {
+                    FlowContext::Normal
+                }
+            }
+        }
+    }
+}
+
 /// Session snapshot for display
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
@@ -65,4 +99,24 @@ pub struct SessionSnapshot {
     pub status: SessionStatus,
     /// Branch name (if associated with a worktree)
     pub branch: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case(AppState::Normal, FlowContext::Normal)]
+    #[case(AppState::ConfirmQuit, FlowContext::Normal)]
+    #[case(AppState::SessionTerminatedPopup { session_id: SessionId::new_v4(), exit_code: None }, FlowContext::Normal)]
+    #[case(AppState::WorkspacePopup, FlowContext::WorkspaceFlow)]
+    #[case(AppState::IssueLoading { issue_number: 1, phase: LoadingOperation::FetchingIssue { issue_number: 1 } }, FlowContext::IssueFlow)]
+    #[case(AppState::ActionSelectPopup { issue_number: 1, choices: vec![] }, FlowContext::IssueFlow)]
+    #[case(AppState::ConfirmPermissions { branch: String::new(), prompt: String::new(), selected_yes: false }, FlowContext::IssueFlow)]
+    #[case(AppState::ErrorPopup { message: String::new(), from_popup: true }, FlowContext::WorkspaceFlow)]
+    #[case(AppState::ErrorPopup { message: String::new(), from_popup: false }, FlowContext::Normal)]
+    fn flow_context_mapping(#[case] state: AppState, #[case] expected: FlowContext) {
+        assert_eq!(state.flow_context(), expected);
+    }
 }

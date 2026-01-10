@@ -253,13 +253,7 @@ impl TuiApp {
                 self.popup_state.prev_section();
             }
             AppAction::DismissError => {
-                if let AppState::ErrorPopup { from_popup, .. } = self.state {
-                    self.state = if from_popup {
-                        AppState::WorkspacePopup
-                    } else {
-                        AppState::Normal
-                    };
-                }
+                self.return_to_base();
             }
             AppAction::CrossSectionNext => {
                 self.cross_section_next();
@@ -366,8 +360,7 @@ impl TuiApp {
                 }
             }
             AppAction::CancelIssueFlow => {
-                self.state = AppState::Normal;
-                self.action_select_state = ActionSelectPopupState::new();
+                self.cancel_issue_flow();
             }
         }
         Ok(())
@@ -3145,7 +3138,8 @@ mod tests {
         };
 
         app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
-        assert_eq!(app.state, AppState::Normal);
+        // Returns to WorkspacePopup (origin of issue flow)
+        assert_eq!(app.state, AppState::WorkspacePopup);
     }
 
     #[tokio::test]
@@ -3157,7 +3151,7 @@ mod tests {
         };
 
         app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
-        assert_eq!(app.state, AppState::Normal);
+        assert_eq!(app.state, AppState::WorkspacePopup);
     }
 
     #[tokio::test]
@@ -3170,7 +3164,7 @@ mod tests {
         };
 
         app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
-        assert_eq!(app.state, AppState::Normal);
+        assert_eq!(app.state, AppState::WorkspacePopup);
     }
 
     #[tokio::test]
@@ -3650,9 +3644,14 @@ mod tests {
             result: Ok(vec![]),
         });
 
-        // Returns to Normal state after empty choices
-        // Note: show_error is called but state is overwritten to Normal
-        assert_eq!(app.state, AppState::Normal);
+        // Shows error popup with from_popup=true (IssueLoading → ErrorPopup)
+        assert!(matches!(
+            app.state,
+            AppState::ErrorPopup {
+                from_popup: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -3668,9 +3667,14 @@ mod tests {
             result: Err("Claude API error".to_string()),
         });
 
-        // Returns to Normal state after error
-        // Note: show_error is called but state is overwritten to Normal
-        assert_eq!(app.state, AppState::Normal);
+        // Shows error popup with from_popup=true (IssueLoading → ErrorPopup)
+        assert!(matches!(
+            app.state,
+            AppState::ErrorPopup {
+                from_popup: true,
+                ..
+            }
+        ));
     }
 
     // === Cross-Section Navigation with Issues ===
