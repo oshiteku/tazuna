@@ -782,11 +782,16 @@ impl TuiApp {
                 self.close_session(id).await;
             }
             AppAction::SelectIssue { number } => {
-                // Transition to IssueLoading state
-                // TODO: Spawn async task to fetch issue + generate choices
+                // Transition to IssueLoading state and spawn async task
                 self.state = AppState::IssueLoading {
                     issue_number: number,
                 };
+                let _ = self
+                    .cmd_tx
+                    .send(SessionCommand::GenerateIssueActions {
+                        issue_number: number,
+                    })
+                    .await;
             }
             AppAction::SelectActionChoice { index } => {
                 // Get the choice and transition to ConfirmPermissions
@@ -1402,6 +1407,27 @@ impl TuiApp {
                 }
                 Err(e) => {
                     tracing::warn!("Failed to fetch issues: {e}");
+                }
+            },
+            SessionEvent::IssueActionsFetched {
+                issue_number,
+                result,
+            } => match result {
+                Ok(choices) if !choices.is_empty() => {
+                    self.state = AppState::ActionSelectPopup {
+                        issue_number,
+                        choices,
+                    };
+                    self.action_select_state = ActionSelectPopupState::new();
+                    self.action_select_state.list_state.select(Some(0));
+                }
+                Ok(_) => {
+                    self.show_error("No action choices generated".to_string());
+                    self.state = AppState::Normal;
+                }
+                Err(e) => {
+                    self.show_error(format!("Failed to generate actions: {e}"));
+                    self.state = AppState::Normal;
                 }
             },
         }

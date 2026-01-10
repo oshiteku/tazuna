@@ -160,6 +160,11 @@ pub enum SessionCommand {
     },
     /// Fetch GitHub issues asynchronously
     FetchIssuesAsync,
+    /// Generate action choices for a GitHub issue
+    GenerateIssueActions {
+        /// Issue number to generate actions for
+        issue_number: u32,
+    },
 }
 
 /// Events emitted by `SessionManager`
@@ -230,6 +235,13 @@ pub enum SessionEvent {
     IssuesFetched {
         /// Fetched issues (or error message)
         result: Result<Vec<crate::github::GitHubIssue>, String>,
+    },
+    /// Action choices generated for a GitHub issue
+    IssueActionsFetched {
+        /// Issue number
+        issue_number: u32,
+        /// Generated action choices (or error message)
+        result: Result<Vec<crate::github::ActionChoice>, String>,
     },
 }
 
@@ -388,6 +400,9 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 SessionCommand::FetchIssuesAsync => {
                     self.handle_fetch_issues_async();
                 }
+                SessionCommand::GenerateIssueActions { issue_number } => {
+                    self.handle_generate_issue_actions(issue_number);
+                }
             }
         }
     }
@@ -399,6 +414,25 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 .await
                 .map_err(|e| e.to_string());
             let _ = event_tx.send(SessionEvent::IssuesFetched { result }).await;
+        });
+    }
+
+    fn handle_generate_issue_actions(&self, issue_number: u32) {
+        let event_tx = self.event_tx.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let issue = crate::github::fetch_issue(issue_number).await?;
+                crate::github::generate_choices(&issue).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+
+            let _ = event_tx
+                .send(SessionEvent::IssueActionsFetched {
+                    issue_number,
+                    result,
+                })
+                .await;
         });
     }
 
