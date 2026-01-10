@@ -272,191 +272,212 @@ impl TuiApp {
     }
 
     /// Handle session event from manager
-    #[allow(clippy::too_many_lines)]
     pub fn handle_session_event(&mut self, event: SessionEvent) {
         match event {
+            // Session lifecycle
             SessionEvent::Created {
                 id,
                 branch,
                 auto_input,
-            } => {
-                // Create new session snapshot
-                let name = format!("session-{}", self.sessions.len() + 1);
-                self.sessions.push(SessionSnapshot {
-                    id,
-                    name,
-                    status: SessionStatus::Running,
-                    branch,
-                });
-
-                // Schedule auto-input if present
-                if !auto_input.is_empty() {
-                    // Store auto-input to be processed by TUI event loop
-                    // Wait for "Claude Code" to appear before sending
-                    self.pending_auto_input = Some((id, auto_input));
-                    self.auto_input_ready = false;
-                    self.auto_input_next_at = None;
-                }
-
-                // Create terminal buffer
-                let parser = vt100::Parser::new(self.size.0, self.size.1, 1000);
-                self.terminal_buffers.insert(id, parser);
-
-                // Switch to new session
-                self.active_idx = self.sessions.len() - 1;
-            }
-            SessionEvent::Output { id, data } => {
-                if let Some(parser) = self.terminal_buffers.get_mut(&id) {
-                    parser.process(&data);
-                }
-                // Reset scroll on new output
-                self.scroll_offsets.insert(id, 0);
-
-                // Detect "Claude Code" for auto-input ready state
-                if let Some((session_id, _)) = &self.pending_auto_input
-                    && *session_id == id
-                    && !self.auto_input_ready
-                {
-                    const READY_MARKER: &[u8] = b"Claude Code";
-                    if data.windows(READY_MARKER.len()).any(|w| w == READY_MARKER) {
-                        self.auto_input_ready = true;
-                        self.auto_input_next_at =
-                            Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
-                    }
-                }
-            }
-            SessionEvent::TitleChanged { id, title } => {
-                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
-                    session.name = title;
-                }
-            }
-            SessionEvent::Terminated { id, exit_code } => {
-                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
-                    session.status = SessionStatus::Terminated { exit_code };
-                }
-
-                // Show popup if currently viewing this session (and in Normal state)
-                if matches!(self.state, AppState::Normal)
-                    && self
-                        .sessions
-                        .get(self.active_idx)
-                        .is_some_and(|s| s.id == id)
-                {
-                    self.state = AppState::SessionTerminatedPopup {
-                        session_id: id,
-                        exit_code,
-                    };
-                }
-            }
-            SessionEvent::Error { id, error } => {
-                // Log error (could add notification here)
-                tracing::error!("Session {id} error: {error}");
-            }
+            } => self.handle_created(id, branch, auto_input),
+            SessionEvent::Output { id, data } => self.handle_output(id, &data),
+            SessionEvent::TitleChanged { id, title } => self.handle_title_changed(id, title),
+            SessionEvent::Terminated { id, exit_code } => self.handle_terminated(id, exit_code),
+            SessionEvent::Error { id, error } => tracing::error!("Session {id} error: {error}"),
+            // Worktree operations
             SessionEvent::WorktreesRefreshed { worktrees } => {
-                self.worktrees = worktrees
-                    .into_iter()
-                    .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
-                    .collect();
-                self.popup_state.loading = LoadingOperation::Idle;
-                if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none()
-                {
-                    self.popup_state.worktree_list.select(Some(0));
-                }
+                self.handle_worktrees_refreshed(worktrees);
             }
             SessionEvent::WorktreeDeleted { path, result } => {
-                self.popup_state.loading = LoadingOperation::Idle;
-                match result {
-                    Ok(()) => {
-                        // Remove deleted worktree from list locally
-                        self.worktrees.retain(|w| w.path != path);
-                        // Adjust selection if needed
-                        adjust_list_selection(
-                            &mut self.popup_state.worktree_list,
-                            self.worktrees.len(),
-                        );
-                    }
-                    Err(e) => {
-                        self.show_error(e);
-                    }
-                }
+                self.handle_worktree_deleted(&path, result);
             }
             SessionEvent::WorktreePulled { path, result } => {
-                match result {
-                    Ok(status) => {
-                        if let Some(item) = self.worktrees.iter_mut().find(|w| w.path == path) {
-                            item.status = status;
-                        }
-                    }
-                    Err(e) => self.show_error(e),
-                }
-                self.popup_state.loading = LoadingOperation::Idle;
+                self.handle_worktree_pulled(&path, result);
             }
-            SessionEvent::HookReceived { event } => {
-                // Increment notification count for attention events
-                if event.requires_attention() {
-                    self.notifications += 1;
-                    // Ring bell if enabled
-                    if self.terminal_bell
-                        && let Err(e) = TerminalBell::ring()
-                    {
-                        tracing::warn!("Failed to ring bell: {}", e);
-                    }
-                }
-                // Log event for debugging
-                tracing::debug!(
-                    "Received hook event: {:?} from session {}",
-                    event.event_type,
-                    event.session_id
-                );
-            }
-            SessionEvent::IssuesFetched { result } => match result {
-                Ok(issues) => {
-                    self.issues = issues
-                        .into_iter()
-                        .map(|i| IssueItem::new(i.number, &i.title, i.labels_display()))
-                        .collect();
-                    if !self.issues.is_empty() {
-                        self.popup_state.issue_list.select(Some(0));
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to fetch issues: {e}");
-                }
-            },
-            SessionEvent::IssueFetched { issue_number } => {
-                // Phase 1 complete: transition to generating actions phase
-                if let AppState::IssueLoading {
-                    issue_number: current_issue,
-                    ..
-                } = self.state
-                    && current_issue == issue_number
-                {
-                    self.state = AppState::IssueLoading {
-                        issue_number,
-                        phase: LoadingOperation::GeneratingActions { issue_number },
-                    };
-                }
-            }
+            // Hook notifications
+            SessionEvent::HookReceived { event } => self.handle_hook_received(&event),
+            // Issue flow
+            SessionEvent::IssuesFetched { result } => self.handle_issues_fetched(result),
+            SessionEvent::IssueFetched { issue_number } => self.handle_issue_fetched(issue_number),
             SessionEvent::IssueActionsFetched {
                 issue_number,
                 result,
-            } => match result {
-                Ok(choices) if !choices.is_empty() => {
-                    self.state = AppState::ActionSelectPopup {
-                        issue_number,
-                        choices,
-                    };
-                    self.action_select_state = ActionSelectPopupState::new();
-                    self.action_select_state.list_state.select(Some(0));
+            } => {
+                self.handle_issue_actions_fetched(issue_number, result);
+            }
+        }
+    }
+
+    // === Session event handlers ===
+
+    fn handle_created(
+        &mut self,
+        id: SessionId,
+        branch: Option<String>,
+        auto_input: Vec<crate::session::AutoInputStep>,
+    ) {
+        let name = format!("session-{}", self.sessions.len() + 1);
+        self.sessions.push(SessionSnapshot {
+            id,
+            name,
+            status: SessionStatus::Running,
+            branch,
+        });
+        if !auto_input.is_empty() {
+            self.pending_auto_input = Some((id, auto_input));
+            self.auto_input_ready = false;
+            self.auto_input_next_at = None;
+        }
+        self.terminal_buffers
+            .insert(id, vt100::Parser::new(self.size.0, self.size.1, 1000));
+        self.active_idx = self.sessions.len() - 1;
+    }
+
+    fn handle_output(&mut self, id: SessionId, data: &[u8]) {
+        if let Some(parser) = self.terminal_buffers.get_mut(&id) {
+            parser.process(data);
+        }
+        self.scroll_offsets.insert(id, 0);
+        // Detect "Claude Code" for auto-input ready state
+        if let Some((session_id, _)) = &self.pending_auto_input
+            && *session_id == id
+            && !self.auto_input_ready
+        {
+            const READY_MARKER: &[u8] = b"Claude Code";
+            if data.windows(READY_MARKER.len()).any(|w| w == READY_MARKER) {
+                self.auto_input_ready = true;
+                self.auto_input_next_at =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
+            }
+        }
+    }
+
+    fn handle_title_changed(&mut self, id: SessionId, title: String) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+            session.name = title;
+        }
+    }
+
+    fn handle_terminated(&mut self, id: SessionId, exit_code: Option<i32>) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+            session.status = SessionStatus::Terminated { exit_code };
+        }
+        if matches!(self.state, AppState::Normal)
+            && self
+                .sessions
+                .get(self.active_idx)
+                .is_some_and(|s| s.id == id)
+        {
+            self.state = AppState::SessionTerminatedPopup {
+                session_id: id,
+                exit_code,
+            };
+        }
+    }
+
+    // === Worktree event handlers ===
+
+    fn handle_worktrees_refreshed(&mut self, worktrees: Vec<crate::worktree::WorktreeInfo>) {
+        self.worktrees = worktrees
+            .into_iter()
+            .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
+            .collect();
+        self.popup_state.loading = LoadingOperation::Idle;
+        if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none() {
+            self.popup_state.worktree_list.select(Some(0));
+        }
+    }
+
+    fn handle_worktree_deleted(&mut self, path: &std::path::Path, result: Result<(), String>) {
+        self.popup_state.loading = LoadingOperation::Idle;
+        match result {
+            Ok(()) => {
+                self.worktrees.retain(|w| w.path != path);
+                adjust_list_selection(&mut self.popup_state.worktree_list, self.worktrees.len());
+            }
+            Err(e) => self.show_error(e),
+        }
+    }
+
+    fn handle_worktree_pulled(
+        &mut self,
+        path: &std::path::Path,
+        result: Result<crate::worktree::GitWorktreeStatus, String>,
+    ) {
+        match result {
+            Ok(status) => {
+                if let Some(item) = self.worktrees.iter_mut().find(|w| w.path == path) {
+                    item.status = status;
                 }
-                Ok(_) => {
-                    // Use transition_to_error to preserve flow context
-                    self.transition_to_error("No action choices generated".to_string());
+            }
+            Err(e) => self.show_error(e),
+        }
+        self.popup_state.loading = LoadingOperation::Idle;
+    }
+
+    fn handle_hook_received(&mut self, event: &crate::hooks::HookEvent) {
+        if event.requires_attention() {
+            self.notifications += 1;
+            if self.terminal_bell
+                && let Err(e) = TerminalBell::ring()
+            {
+                tracing::warn!("Failed to ring bell: {}", e);
+            }
+        }
+        tracing::debug!(
+            "Received hook event: {:?} from session {}",
+            event.event_type,
+            event.session_id
+        );
+    }
+
+    // === Issue event handlers ===
+
+    fn handle_issues_fetched(&mut self, result: Result<Vec<crate::github::GitHubIssue>, String>) {
+        match result {
+            Ok(issues) => {
+                self.issues = issues
+                    .into_iter()
+                    .map(|i| IssueItem::new(i.number, &i.title, i.labels_display()))
+                    .collect();
+                if !self.issues.is_empty() {
+                    self.popup_state.issue_list.select(Some(0));
                 }
-                Err(e) => {
-                    self.transition_to_error(format!("Failed to generate actions: {e}"));
-                }
-            },
+            }
+            Err(e) => tracing::warn!("Failed to fetch issues: {e}"),
+        }
+    }
+
+    fn handle_issue_fetched(&mut self, issue_number: u32) {
+        if let AppState::IssueLoading {
+            issue_number: current,
+            ..
+        } = self.state
+            && current == issue_number
+        {
+            self.state = AppState::IssueLoading {
+                issue_number,
+                phase: LoadingOperation::GeneratingActions { issue_number },
+            };
+        }
+    }
+
+    fn handle_issue_actions_fetched(
+        &mut self,
+        issue_number: u32,
+        result: Result<Vec<crate::github::ActionChoice>, String>,
+    ) {
+        match result {
+            Ok(choices) if !choices.is_empty() => {
+                self.state = AppState::ActionSelectPopup {
+                    issue_number,
+                    choices,
+                };
+                self.action_select_state = ActionSelectPopupState::new();
+                self.action_select_state.list_state.select(Some(0));
+            }
+            Ok(_) => self.transition_to_error("No action choices generated".to_string()),
+            Err(e) => self.transition_to_error(format!("Failed to generate actions: {e}")),
         }
     }
 
