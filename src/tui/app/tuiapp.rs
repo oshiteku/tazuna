@@ -1,10 +1,10 @@
-//! TUI application state and event loop.
+//! TUI application implementation.
 //!
-//! Manages application state machine, handles input, and renders UI.
+//! Main application struct, event loop, input handling, and rendering.
 
 use std::collections::HashMap;
 use std::io::Stdout;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -28,180 +28,11 @@ use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
 use crate::tui::terminal::TerminalView;
 
+use super::action::AppAction;
+use super::state::{AppState, IssueLoadingPhase, PreviousState, SessionSnapshot};
+
 /// Approximate tab width for mouse click detection
 const TAB_WIDTH: u16 = 15;
-
-/// Previous state for returning after error popup
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PreviousState {
-    /// Normal terminal view
-    #[default]
-    Normal,
-    /// Workspace popup
-    WorkspacePopup,
-}
-
-/// Phase of issue loading process
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueLoadingPhase {
-    /// Fetching issue details from GitHub
-    #[default]
-    FetchingIssue,
-    /// Generating action choices via claude -p
-    GeneratingActions,
-}
-
-impl IssueLoadingPhase {
-    /// Returns display message for this phase
-    #[must_use]
-    pub const fn message(&self) -> &'static str {
-        match self {
-            Self::FetchingIssue => "Fetching issue...",
-            Self::GeneratingActions => "Generating actions...",
-        }
-    }
-}
-
-/// Application state machine
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum AppState {
-    /// Normal mode - terminal view with tab bar
-    #[default]
-    Normal,
-    /// Workspace popup displayed (sessions + worktrees)
-    WorkspacePopup,
-    /// Confirm quit popup displayed
-    ConfirmQuit,
-    /// Error popup displayed
-    ErrorPopup {
-        /// Error message to display
-        message: String,
-        /// State to return to after dismissing
-        previous: PreviousState,
-    },
-    /// Session terminated popup (Close/Keep choice)
-    SessionTerminatedPopup {
-        /// Terminated session ID
-        session_id: SessionId,
-        /// Exit code if available
-        exit_code: Option<i32>,
-    },
-    /// Loading state for issue (fetching details + generating actions)
-    IssueLoading {
-        /// Issue number being loaded
-        issue_number: u32,
-        /// Current loading phase
-        phase: IssueLoadingPhase,
-    },
-    /// Action selection popup for issue
-    ActionSelectPopup {
-        /// Selected issue number
-        issue_number: u32,
-        /// Generated action choices
-        choices: Vec<crate::github::ActionChoice>,
-    },
-    /// Confirm dangerous permissions popup
-    ConfirmPermissions {
-        /// Branch to be created
-        branch: String,
-        /// Prompt to be injected
-        prompt: String,
-        /// Whether "Yes" is selected
-        selected_yes: bool,
-    },
-}
-
-/// Actions that can be dispatched by input handling
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AppAction {
-    // Note: CreateSession removed (Ctrl-t deprecated)
-    // Session creation now via WorkspacePopup only
-    /// Terminate current session
-    TerminateCurrentSession,
-    /// Switch to session by index
-    SwitchSession(usize),
-    /// Switch to next session
-    NextSession,
-    /// Switch to previous session
-    PrevSession,
-    /// Show workspace popup (sessions + worktrees)
-    ShowWorkspacePopup,
-    /// Hide current popup
-    HidePopup,
-    /// Show quit confirmation
-    ShowConfirmQuit,
-    /// Confirm quit application
-    ConfirmQuit,
-    /// Send input to current session
-    SendInput(Vec<u8>),
-    /// Scroll terminal view
-    Scroll(i32),
-    /// Resize terminal
-    ResizeTerminal(u16, u16),
-    /// Select next item in popup
-    SelectNext,
-    /// Select previous item in popup
-    SelectPrev,
-    /// Confirm selection in popup (switch to session)
-    ConfirmSelection,
-    /// Toggle quit selection
-    ToggleQuitSelection,
-    /// Quit application
-    Quit,
-
-    // New workspace popup actions
-    /// Create session with branch name (input field → create worktree + session)
-    CreateSessionWithBranch(String),
-    /// Adopt existing worktree (start session in it)
-    AdoptWorktree { path: PathBuf },
-    /// Delete worktree without active session
-    DeleteWorktree { path: PathBuf },
-    /// Git pull on worktree
-    PullWorktree { path: PathBuf },
-    /// Input character for branch field
-    InputChar(char),
-    /// Delete char in input (backspace)
-    InputBackspace,
-    /// Move cursor left
-    InputCursorLeft,
-    /// Move cursor right
-    InputCursorRight,
-    /// Switch popup section (Tab)
-    NextPopupSection,
-    /// Switch popup section reverse (Shift-Tab)
-    PrevPopupSection,
-    /// Dismiss error popup
-    DismissError,
-    /// Cross-section navigation: next item (wraps `BranchInput` → `Sessions` → `Worktrees`)
-    CrossSectionNext,
-    /// Cross-section navigation: previous item (reverse wrap)
-    CrossSectionPrev,
-    /// Close terminated session (remove from list + cleanup worktree)
-    CloseSession { id: SessionId },
-    /// Select issue from issues section
-    SelectIssue { number: u32 },
-    /// Select action choice from action popup
-    SelectActionChoice { index: usize },
-    /// Toggle Yes/No in confirm permissions
-    TogglePermissionsChoice,
-    /// Confirm dangerous permissions (Y selected)
-    ConfirmDangerousPermissions,
-    /// Cancel and return to normal
-    CancelIssueFlow,
-}
-
-/// Session snapshot for display
-#[derive(Debug, Clone)]
-pub struct SessionSnapshot {
-    /// Session ID
-    pub id: SessionId,
-    /// Session name
-    pub name: String,
-    /// Session status
-    pub status: SessionStatus,
-    /// Branch name (if associated with a worktree)
-    pub branch: Option<String>,
-}
 
 /// TUI application
 #[allow(clippy::struct_excessive_bools)]
