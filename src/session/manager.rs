@@ -503,31 +503,44 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
     }
 
     /// Refresh worktrees async: fetch once, then update status
+    ///
+    /// Spawns blocking I/O (git fetch) in separate thread to avoid blocking
+    /// the manager run loop. This allows parallel execution with other async
+    /// operations like `FetchIssuesAsync`.
     fn handle_refresh_worktrees_async(&self) {
-        let worktrees = self.handle_list_worktrees();
+        let worktree = self.worktree.clone();
+        let event_tx = self.event_tx.clone();
 
-        // Fetch ONCE (all worktrees share same .git)
-        if let (Some(wt), Some(first)) = (self.worktree.as_ref(), worktrees.first()) {
-            let _ = wt.git_fetch(&first.path);
-        }
+        tokio::spawn(async move {
+            let updated = tokio::task::spawn_blocking(move || {
+                let Some(wt) = worktree else {
+                    return Vec::new();
+                };
+                let worktrees = wt.list_worktrees().unwrap_or_default();
 
-        // Get updated status for each worktree
-        let updated: Vec<_> = worktrees
-            .into_iter()
-            .map(|mut info| {
-                if let Some(ref wt) = self.worktree
-                    && let Ok(status) = wt.get_status(&info.path)
-                {
-                    info.status = status;
+                // Fetch ONCE (all worktrees share same .git)
+                if let Some(first) = worktrees.first() {
+                    let _ = wt.git_fetch(&first.path);
                 }
-                info
-            })
-            .collect();
 
-        // Emit event (non-blocking)
-        let _ = self
-            .event_tx
-            .try_send(SessionEvent::WorktreesRefreshed { worktrees: updated });
+                // Get updated status for each worktree
+                worktrees
+                    .into_iter()
+                    .map(|mut info| {
+                        if let Ok(status) = wt.get_status(&info.path) {
+                            info.status = status;
+                        }
+                        info
+                    })
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
+
+            let _ = event_tx
+                .send(SessionEvent::WorktreesRefreshed { worktrees: updated })
+                .await;
+        });
     }
 
     fn handle_delete_worktree_async(&self, path: &Path) {
