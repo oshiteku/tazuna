@@ -174,6 +174,8 @@ pub struct TuiApp {
     notifications: usize,
     /// Terminal bell enabled
     terminal_bell: bool,
+    /// Default arguments for Claude Code
+    default_args: Vec<String>,
     /// Scroll offset per session
     scroll_offsets: HashMap<SessionId, usize>,
     /// Should quit flag
@@ -187,6 +189,7 @@ impl TuiApp {
         cmd_tx: mpsc::Sender<SessionCommand>,
         max_sessions: usize,
         terminal_bell: bool,
+        default_args: Vec<String>,
     ) -> Self {
         Self {
             state: AppState::Normal,
@@ -201,6 +204,7 @@ impl TuiApp {
             quit_selected_yes: false,
             notifications: 0,
             terminal_bell,
+            default_args,
             scroll_offsets: HashMap::new(),
             should_quit: false,
         }
@@ -222,6 +226,12 @@ impl TuiApp {
     #[must_use]
     pub fn should_quit(&self) -> bool {
         self.should_quit
+    }
+
+    /// Get default Claude Code arguments
+    #[must_use]
+    pub fn default_args(&self) -> &[String] {
+        &self.default_args
     }
 
     /// Set terminal size (sync version for initial setup)
@@ -655,7 +665,7 @@ impl TuiApp {
         self.cmd_tx
             .send(SessionCommand::Create {
                 cmd: "claude".to_string(),
-                args: vec![],
+                args: self.default_args.clone(),
                 cwd: None,
                 branch_name: branch,
                 rows: self.size.0,
@@ -684,7 +694,7 @@ impl TuiApp {
             .send(SessionCommand::CreateFromWorktree {
                 worktree_path: path.to_path_buf(),
                 cmd: "claude".to_string(),
-                args: vec![],
+                args: self.default_args.clone(),
                 rows: self.size.0,
                 cols: self.size.1,
                 response_tx,
@@ -1245,7 +1255,7 @@ mod tests {
 
     fn create_test_app() -> (TuiApp, mpsc::Receiver<SessionCommand>) {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
-        let app = TuiApp::new(cmd_tx, 10, false); // Disable bell in tests
+        let app = TuiApp::new(cmd_tx, 10, false, vec![]); // Disable bell, no default args
         (app, cmd_rx)
     }
 
@@ -3467,7 +3477,7 @@ mod tests {
     fn test_hook_received_with_bell_enabled() {
         // Note: Can't test actual bell output, but can verify no panic
         let (cmd_tx, _rx) = mpsc::channel(16);
-        let mut app = TuiApp::new(cmd_tx, 10, true); // bell enabled
+        let mut app = TuiApp::new(cmd_tx, 10, true, vec![]); // bell enabled
 
         let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
         app.handle_session_event(SessionEvent::HookReceived { event });
@@ -3646,5 +3656,63 @@ mod tests {
         app.dispatch(AppAction::TerminateCurrentSession)
             .await
             .unwrap();
+    }
+
+    // === Phase 6: default_args tests ===
+
+    #[test]
+    fn test_new_stores_default_args() {
+        let (cmd_tx, _rx) = mpsc::channel(16);
+        let args = vec!["--dangerously-skip-permissions".to_string()];
+        let app = TuiApp::new(cmd_tx, 10, false, args.clone());
+        assert_eq!(app.default_args(), &args);
+    }
+
+    #[tokio::test]
+    async fn test_create_session_uses_default_args() {
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+        let args = vec!["--model".to_string(), "opus".to_string()];
+        let mut app = TuiApp::new(cmd_tx, 10, false, args.clone());
+        app.set_size(24, 80);
+
+        let handle = tokio::spawn(async move {
+            match cmd_rx.recv().await {
+                Some(SessionCommand::Create {
+                    args, response_tx, ..
+                }) => {
+                    let _ = response_tx.send(Ok(SessionId::new_v4()));
+                    args
+                }
+                _ => vec![],
+            }
+        });
+
+        let _ = app.create_session_with_branch(None).await;
+        let received_args = handle.await.unwrap();
+        assert_eq!(received_args, args);
+    }
+
+    #[tokio::test]
+    async fn test_adopt_worktree_uses_default_args() {
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+        let args = vec!["--dangerously-skip-permissions".to_string()];
+        let mut app = TuiApp::new(cmd_tx, 10, false, args.clone());
+        app.set_size(24, 80);
+
+        let handle = tokio::spawn(async move {
+            match cmd_rx.recv().await {
+                Some(SessionCommand::CreateFromWorktree {
+                    args, response_tx, ..
+                }) => {
+                    let _ = response_tx.send(Ok(SessionId::new_v4()));
+                    args
+                }
+                _ => vec![],
+            }
+        });
+
+        let _ = app.adopt_worktree(Path::new("/tmp/test")).await;
+        let received_args = handle.await.unwrap();
+        assert_eq!(received_args, args);
     }
 }
