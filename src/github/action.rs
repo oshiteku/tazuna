@@ -97,8 +97,6 @@ pub async fn generate_choices(issue: &GitHubIssue) -> Result<Vec<ActionChoice>, 
             JSON_SCHEMA,
             "--model",
             "haiku",
-            "--max-turns",
-            "1",
             &prompt,
         ])
         .output()
