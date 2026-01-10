@@ -136,7 +136,7 @@ Generate 2-3 action choices with different approaches for this issue.
 Each choice must include:
 - branch: descriptive branch name (e.g., "feat/issue-integration", "fix/auth-bug")
 - action: one of implement, survey, bugfix, refactor, docs
-- prompt: initial prompt for Claude Code session (MUST include issue number #{})
+- prompt: short initial prompt for Claude Code session (MUST include issue number #{})
 
 Focus on practical, actionable approaches."#,
         issue.number, issue.title, issue.body, labels, issue.number
