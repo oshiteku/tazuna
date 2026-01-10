@@ -16,6 +16,12 @@ use super::tuiapp::TuiApp;
 /// Approximate tab width for mouse click detection
 pub(super) const TAB_WIDTH: u16 = 15;
 
+/// Check if key event is a cancel key (Esc or Ctrl+g)
+fn is_cancel_key(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Esc)
+        || (matches!(key.code, KeyCode::Char('g')) && key.modifiers.contains(KeyModifiers::CONTROL))
+}
+
 impl TuiApp {
     /// Handle crossterm event
     pub fn handle_event(&mut self, event: &Event) -> Option<AppAction> {
@@ -49,22 +55,15 @@ impl TuiApp {
     /// Handle key event in issue loading state
     #[allow(clippy::unused_self)]
     fn handle_key_issue_loading(&self, key: KeyEvent) -> Option<AppAction> {
-        match key.code {
-            KeyCode::Esc => Some(AppAction::CancelIssueFlow),
-            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(AppAction::CancelIssueFlow)
-            }
-            _ => None,
-        }
+        is_cancel_key(key).then_some(AppAction::CancelIssueFlow)
     }
 
     /// Handle key event in action select popup
     fn handle_key_action_select_popup(&mut self, key: KeyEvent) -> Option<AppAction> {
+        if is_cancel_key(key) {
+            return Some(AppAction::CancelIssueFlow);
+        }
         match key.code {
-            KeyCode::Esc => Some(AppAction::CancelIssueFlow),
-            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(AppAction::CancelIssueFlow)
-            }
             KeyCode::Up | KeyCode::Char('k') => Some(AppAction::SelectPrev),
             KeyCode::Down | KeyCode::Char('j') => Some(AppAction::SelectNext),
             KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -97,12 +96,11 @@ impl TuiApp {
 
     /// Handle key event in confirm permissions popup
     fn handle_key_confirm_permissions(&mut self, key: KeyEvent) -> Option<AppAction> {
+        if is_cancel_key(key) || matches!(key.code, KeyCode::Char('n' | 'N')) {
+            return Some(AppAction::CancelIssueFlow);
+        }
         match key.code {
-            KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                Some(AppAction::CancelIssueFlow)
-            }
             KeyCode::Char('y' | 'Y') => Some(AppAction::ConfirmDangerousPermissions),
-            KeyCode::Esc | KeyCode::Char('n' | 'N') => Some(AppAction::CancelIssueFlow),
             KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
                 Some(AppAction::TogglePermissionsChoice)
             }

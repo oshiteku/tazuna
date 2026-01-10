@@ -430,6 +430,7 @@ mod tests {
     use crossterm::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
+    use rstest::rstest;
     use std::path::{Path, PathBuf};
     use tokio::sync::mpsc;
 
@@ -3008,39 +3009,6 @@ mod tests {
     }
 
     #[test]
-    fn test_handle_key_action_select_popup_navigation() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        // Up arrow
-        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
-
-        // Down arrow
-        let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
-
-        // k
-        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
-
-        // j
-        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
-
-        // Ctrl+p
-        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
-
-        // Ctrl+n
-        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
-        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
-    }
-
-    #[test]
     fn test_handle_key_action_select_popup_enter_with_selection() {
         use crate::github::{ActionChoice, ActionType};
 
@@ -3122,20 +3090,6 @@ mod tests {
         let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         let action = app.handle_key(key);
         assert_eq!(action, Some(AppAction::CancelIssueFlow));
-    }
-
-    #[test]
-    fn test_handle_key_confirm_permissions_toggle() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ConfirmPermissions {
-            branch: "feat/test".to_string(),
-            prompt: "Test".to_string(),
-            selected_yes: false,
-        };
-
-        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
     }
 
     #[test]
@@ -3999,46 +3953,22 @@ mod tests {
         assert_eq!(action, None);
     }
 
-    #[test]
-    fn test_handle_key_confirm_permissions_tab_toggle() {
+    #[rstest]
+    #[case::tab(KeyCode::Tab)]
+    #[case::left(KeyCode::Left)]
+    #[case::right(KeyCode::Right)]
+    fn test_handle_key_confirm_permissions_toggle_keys(#[case] key_code: KeyCode) {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ConfirmPermissions {
             branch: "feat/test".to_string(),
             prompt: "Test".to_string(),
             selected_yes: false,
         };
-
-        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
-    }
-
-    #[test]
-    fn test_handle_key_confirm_permissions_left_toggle() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ConfirmPermissions {
-            branch: "feat/test".to_string(),
-            prompt: "Test".to_string(),
-            selected_yes: true,
-        };
-
-        let key = KeyEvent::new(KeyCode::Left, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
-    }
-
-    #[test]
-    fn test_handle_key_confirm_permissions_right_toggle() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ConfirmPermissions {
-            branch: "feat/test".to_string(),
-            prompt: "Test".to_string(),
-            selected_yes: false,
-        };
-
-        let key = KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
+        let key = KeyEvent::new(key_code, KeyModifiers::NONE);
+        assert_eq!(
+            app.handle_key(key),
+            Some(AppAction::TogglePermissionsChoice)
+        );
     }
 
     #[test]
@@ -4055,82 +3985,25 @@ mod tests {
         assert_eq!(action, None);
     }
 
-    #[test]
-    fn test_handle_key_action_select_popup_up_arrow() {
+    #[rstest]
+    #[case::up_arrow(KeyCode::Up, KeyModifiers::NONE, AppAction::SelectPrev)]
+    #[case::down_arrow(KeyCode::Down, KeyModifiers::NONE, AppAction::SelectNext)]
+    #[case::vim_j(KeyCode::Char('j'), KeyModifiers::NONE, AppAction::SelectNext)]
+    #[case::vim_k(KeyCode::Char('k'), KeyModifiers::NONE, AppAction::SelectPrev)]
+    #[case::emacs_ctrl_n(KeyCode::Char('n'), KeyModifiers::CONTROL, AppAction::SelectNext)]
+    #[case::emacs_ctrl_p(KeyCode::Char('p'), KeyModifiers::CONTROL, AppAction::SelectPrev)]
+    fn test_handle_key_action_select_popup_navigation(
+        #[case] key_code: KeyCode,
+        #[case] modifiers: KeyModifiers,
+        #[case] expected: AppAction,
+    ) {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ActionSelectPopup {
             issue_number: 42,
             choices: vec![],
         };
-
-        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectPrev));
-    }
-
-    #[test]
-    fn test_handle_key_action_select_popup_down_arrow() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectNext));
-    }
-
-    #[test]
-    fn test_handle_key_action_select_popup_vim_j() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectNext));
-    }
-
-    #[test]
-    fn test_handle_key_action_select_popup_vim_k() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectPrev));
-    }
-
-    #[test]
-    fn test_handle_key_action_select_popup_emacs_ctrl_n() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectNext));
-    }
-
-    #[test]
-    fn test_handle_key_action_select_popup_emacs_ctrl_p() {
-        let (mut app, _rx) = create_test_app();
-        app.state = AppState::ActionSelectPopup {
-            issue_number: 42,
-            choices: vec![],
-        };
-
-        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
-        let action = app.handle_key(key);
-        assert_eq!(action, Some(AppAction::SelectPrev));
+        let key = KeyEvent::new(key_code, modifiers);
+        assert_eq!(app.handle_key(key), Some(expected));
     }
 
     #[test]
