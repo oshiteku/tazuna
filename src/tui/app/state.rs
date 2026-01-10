@@ -3,36 +3,17 @@
 //! State machine and snapshot types for TUI application.
 
 use crate::session::{SessionId, SessionStatus};
+use crate::tui::popup::LoadingOperation;
 
-/// Previous state for returning after error popup
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PreviousState {
-    /// Normal terminal view
-    #[default]
+/// Flow context for error recovery transitions
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowContext {
+    /// Base state
     Normal,
-    /// Workspace popup
-    WorkspacePopup,
-}
-
-/// Phase of issue loading process
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueLoadingPhase {
-    /// Fetching issue details from GitHub
-    #[default]
-    FetchingIssue,
-    /// Generating action choices via claude -p
-    GeneratingActions,
-}
-
-impl IssueLoadingPhase {
-    /// Returns display message for this phase
-    #[must_use]
-    pub const fn message(&self) -> &'static str {
-        match self {
-            Self::FetchingIssue => "Fetching issue...",
-            Self::GeneratingActions => "Generating actions...",
-        }
-    }
+    /// Workspace popup flow
+    WorkspaceFlow,
+    /// Issue selection flow
+    IssueFlow,
 }
 
 /// Application state machine
@@ -49,8 +30,8 @@ pub enum AppState {
     ErrorPopup {
         /// Error message to display
         message: String,
-        /// State to return to after dismissing
-        previous: PreviousState,
+        /// True if error occurred from workspace popup
+        from_popup: bool,
     },
     /// Session terminated popup (Close/Keep choice)
     SessionTerminatedPopup {
@@ -64,7 +45,7 @@ pub enum AppState {
         /// Issue number being loaded
         issue_number: u32,
         /// Current loading phase
-        phase: IssueLoadingPhase,
+        phase: LoadingOperation,
     },
     /// Action selection popup for issue
     ActionSelectPopup {
@@ -84,6 +65,29 @@ pub enum AppState {
     },
 }
 
+impl AppState {
+    /// Determine flow context for error recovery
+    #[must_use]
+    pub fn flow_context(&self) -> FlowContext {
+        match self {
+            Self::Normal | Self::ConfirmQuit | Self::SessionTerminatedPopup { .. } => {
+                FlowContext::Normal
+            }
+            Self::WorkspacePopup => FlowContext::WorkspaceFlow,
+            Self::IssueLoading { .. }
+            | Self::ActionSelectPopup { .. }
+            | Self::ConfirmPermissions { .. } => FlowContext::IssueFlow,
+            Self::ErrorPopup { from_popup, .. } => {
+                if *from_popup {
+                    FlowContext::WorkspaceFlow
+                } else {
+                    FlowContext::Normal
+                }
+            }
+        }
+    }
+}
+
 /// Session snapshot for display
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
@@ -95,4 +99,24 @@ pub struct SessionSnapshot {
     pub status: SessionStatus,
     /// Branch name (if associated with a worktree)
     pub branch: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case(AppState::Normal, FlowContext::Normal)]
+    #[case(AppState::ConfirmQuit, FlowContext::Normal)]
+    #[case(AppState::SessionTerminatedPopup { session_id: SessionId::new_v4(), exit_code: None }, FlowContext::Normal)]
+    #[case(AppState::WorkspacePopup, FlowContext::WorkspaceFlow)]
+    #[case(AppState::IssueLoading { issue_number: 1, phase: LoadingOperation::FetchingIssue { issue_number: 1 } }, FlowContext::IssueFlow)]
+    #[case(AppState::ActionSelectPopup { issue_number: 1, choices: vec![] }, FlowContext::IssueFlow)]
+    #[case(AppState::ConfirmPermissions { branch: String::new(), prompt: String::new(), selected_yes: false }, FlowContext::IssueFlow)]
+    #[case(AppState::ErrorPopup { message: String::new(), from_popup: true }, FlowContext::WorkspaceFlow)]
+    #[case(AppState::ErrorPopup { message: String::new(), from_popup: false }, FlowContext::Normal)]
+    fn flow_context_mapping(#[case] state: AppState, #[case] expected: FlowContext) {
+        assert_eq!(state.flow_context(), expected);
+    }
 }

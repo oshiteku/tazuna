@@ -120,7 +120,7 @@ impl TuiApp {
             }
             AppState::IssueLoading {
                 issue_number,
-                phase,
+                ref phase,
             } => {
                 use ratatui::layout::Alignment;
                 use ratatui::style::{Color, Style};

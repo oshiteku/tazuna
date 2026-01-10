@@ -18,7 +18,7 @@ pub use confirm::{ConfirmPermissionsPopup, ConfirmQuitPopup};
 pub use error::{ErrorPopup, SessionTerminatedPopup};
 pub use items::{IssueItem, SessionItem, WorktreeItem};
 pub use session_list::SessionListPopup;
-pub use state::{ActionSelectPopupState, PopupSection, WorkspacePopupState, WorktreeLoadingState};
+pub use state::{ActionSelectPopupState, LoadingOperation, PopupSection, WorkspacePopupState};
 pub use workspace::WorkspacePopup;
 
 /// Calculate centered rectangle

@@ -10,5 +10,5 @@ mod state;
 mod tuiapp;
 
 pub use action::AppAction;
-pub use state::{AppState, IssueLoadingPhase, PreviousState, SessionSnapshot};
+pub use state::{AppState, FlowContext, SessionSnapshot};
 pub use tuiapp::TuiApp;

@@ -5,22 +5,46 @@ use std::path::PathBuf;
 use ratatui::widgets::ListState;
 use throbber_widgets_tui::ThrobberState;
 
-/// Loading state for async worktree operations
+/// Unified loading state for async operations
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum WorktreeLoadingState {
+pub enum LoadingOperation {
     /// No operation in progress
     #[default]
     Idle,
-    /// Fetching from remotes
+    /// Fetching from remotes (git fetch)
     Fetching,
     /// Pulling changes for specific worktree
     Pulling { path: PathBuf },
     /// Deleting a worktree
     Deleting { path: PathBuf },
-    /// Fetching GitHub issues
+    /// Fetching GitHub issues list
     FetchingIssues,
+    /// Fetching single issue details
+    FetchingIssue { issue_number: u32 },
     /// Generating action choices for an issue
     GeneratingActions { issue_number: u32 },
+}
+
+impl LoadingOperation {
+    /// Returns display message for this loading operation
+    #[must_use]
+    pub const fn message(&self) -> &'static str {
+        match self {
+            Self::Idle => "",
+            Self::Fetching => "Fetching...",
+            Self::Pulling { .. } => "Pulling...",
+            Self::Deleting { .. } => "Deleting...",
+            Self::FetchingIssues => "Loading issues...",
+            Self::FetchingIssue { .. } => "Fetching issue...",
+            Self::GeneratingActions { .. } => "Generating actions...",
+        }
+    }
+
+    /// Check if loading operation is in progress
+    #[must_use]
+    pub const fn is_loading(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
 }
 
 /// Section focus within combined workspace popup
@@ -77,7 +101,7 @@ pub struct WorkspacePopupState {
     /// Issue list selection
     pub issue_list: ListState,
     /// Loading state for async operations
-    pub loading: WorktreeLoadingState,
+    pub loading: LoadingOperation,
     /// Spinner animation state
     pub throbber_state: ThrobberState,
 }
@@ -150,7 +174,7 @@ impl WorkspacePopupState {
 
     /// Advance spinner animation (call on each frame when loading)
     pub fn tick_spinner(&mut self) {
-        if self.loading != WorktreeLoadingState::Idle {
+        if self.loading.is_loading() {
             self.throbber_state.calc_next();
         }
     }
@@ -158,20 +182,13 @@ impl WorkspacePopupState {
     /// Check if loading operation is in progress
     #[must_use]
     pub fn is_loading(&self) -> bool {
-        self.loading != WorktreeLoadingState::Idle
+        self.loading.is_loading()
     }
 
     /// Get loading message for spinner
     #[must_use]
     pub fn loading_message(&self) -> &'static str {
-        match &self.loading {
-            WorktreeLoadingState::Idle => "",
-            WorktreeLoadingState::Fetching => "Fetching...",
-            WorktreeLoadingState::Pulling { .. } => "Pulling...",
-            WorktreeLoadingState::Deleting { .. } => "Deleting...",
-            WorktreeLoadingState::FetchingIssues => "Loading issues...",
-            WorktreeLoadingState::GeneratingActions { .. } => "Generating actions...",
-        }
+        self.loading.message()
     }
 }
 
@@ -379,10 +396,29 @@ mod tests {
         assert_eq!(state.cursor, 3);
     }
 
-    // WorktreeLoadingState tests
+    // LoadingOperation tests
+    use rstest::rstest;
+
     #[test]
-    fn worktree_loading_state_default_is_idle() {
-        assert_eq!(WorktreeLoadingState::default(), WorktreeLoadingState::Idle);
+    fn loading_operation_default_is_idle() {
+        assert_eq!(LoadingOperation::default(), LoadingOperation::Idle);
+    }
+
+    #[rstest]
+    #[case(LoadingOperation::Idle, false, "")]
+    #[case(LoadingOperation::Fetching, true, "Fetching...")]
+    #[case(LoadingOperation::Pulling { path: PathBuf::from("/test") }, true, "Pulling...")]
+    #[case(LoadingOperation::Deleting { path: PathBuf::from("/test") }, true, "Deleting...")]
+    #[case(LoadingOperation::FetchingIssues, true, "Loading issues...")]
+    #[case(LoadingOperation::FetchingIssue { issue_number: 1 }, true, "Fetching issue...")]
+    #[case(LoadingOperation::GeneratingActions { issue_number: 42 }, true, "Generating actions...")]
+    fn loading_operation_behavior(
+        #[case] op: LoadingOperation,
+        #[case] expected_loading: bool,
+        #[case] expected_message: &str,
+    ) {
+        assert_eq!(op.is_loading(), expected_loading);
+        assert_eq!(op.message(), expected_message);
     }
 
     #[test]
@@ -390,35 +426,11 @@ mod tests {
         let mut state = WorkspacePopupState::new();
         assert!(!state.is_loading());
 
-        state.loading = WorktreeLoadingState::Fetching;
+        state.loading = LoadingOperation::Fetching;
         assert!(state.is_loading());
 
-        state.loading = WorktreeLoadingState::Pulling {
-            path: PathBuf::from("/test"),
-        };
-        assert!(state.is_loading());
-
-        state.loading = WorktreeLoadingState::Idle;
+        state.loading = LoadingOperation::Idle;
         assert!(!state.is_loading());
-    }
-
-    #[test]
-    fn workspace_popup_state_loading_message() {
-        let mut state = WorkspacePopupState::new();
-        assert_eq!(state.loading_message(), "");
-
-        state.loading = WorktreeLoadingState::Fetching;
-        assert_eq!(state.loading_message(), "Fetching...");
-
-        state.loading = WorktreeLoadingState::Pulling {
-            path: PathBuf::from("/test"),
-        };
-        assert_eq!(state.loading_message(), "Pulling...");
-
-        state.loading = WorktreeLoadingState::Deleting {
-            path: PathBuf::from("/test"),
-        };
-        assert_eq!(state.loading_message(), "Deleting...");
     }
 
     #[test]
@@ -429,78 +441,43 @@ mod tests {
         state.tick_spinner();
 
         // When loading, tick should advance throbber
-        state.loading = WorktreeLoadingState::Fetching;
+        state.loading = LoadingOperation::Fetching;
         state.tick_spinner();
         // ThrobberState has internal state that advances
     }
 
     #[test]
-    fn worktree_loading_state_eq() {
-        assert_eq!(WorktreeLoadingState::Idle, WorktreeLoadingState::Idle);
+    fn loading_operation_eq() {
+        assert_eq!(LoadingOperation::Idle, LoadingOperation::Idle);
+        assert_eq!(LoadingOperation::Fetching, LoadingOperation::Fetching);
         assert_eq!(
-            WorktreeLoadingState::Fetching,
-            WorktreeLoadingState::Fetching
-        );
-        assert_eq!(
-            WorktreeLoadingState::Pulling {
+            LoadingOperation::Pulling {
                 path: PathBuf::from("/a")
             },
-            WorktreeLoadingState::Pulling {
+            LoadingOperation::Pulling {
                 path: PathBuf::from("/a")
             }
         );
         assert_eq!(
-            WorktreeLoadingState::Deleting {
+            LoadingOperation::Deleting {
                 path: PathBuf::from("/b")
             },
-            WorktreeLoadingState::Deleting {
+            LoadingOperation::Deleting {
                 path: PathBuf::from("/b")
             }
         );
-    }
-
-    #[test]
-    fn worktree_loading_state_fetching_issues_eq() {
         assert_eq!(
-            WorktreeLoadingState::FetchingIssues,
-            WorktreeLoadingState::FetchingIssues
+            LoadingOperation::FetchingIssues,
+            LoadingOperation::FetchingIssues
         );
-    }
-
-    #[test]
-    fn worktree_loading_state_generating_actions_eq() {
         assert_eq!(
-            WorktreeLoadingState::GeneratingActions { issue_number: 42 },
-            WorktreeLoadingState::GeneratingActions { issue_number: 42 }
+            LoadingOperation::FetchingIssue { issue_number: 1 },
+            LoadingOperation::FetchingIssue { issue_number: 1 }
         );
-    }
-
-    #[test]
-    fn workspace_popup_state_is_loading_fetching_issues() {
-        let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::FetchingIssues;
-        assert!(state.is_loading());
-    }
-
-    #[test]
-    fn workspace_popup_state_is_loading_generating_actions() {
-        let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
-        assert!(state.is_loading());
-    }
-
-    #[test]
-    fn workspace_popup_state_loading_message_fetching_issues() {
-        let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::FetchingIssues;
-        assert_eq!(state.loading_message(), "Loading issues...");
-    }
-
-    #[test]
-    fn workspace_popup_state_loading_message_generating_actions() {
-        let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
-        assert_eq!(state.loading_message(), "Generating actions...");
+        assert_eq!(
+            LoadingOperation::GeneratingActions { issue_number: 42 },
+            LoadingOperation::GeneratingActions { issue_number: 42 }
+        );
     }
 
     // ActionSelectPopupState tests
