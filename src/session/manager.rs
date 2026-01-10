@@ -158,6 +158,8 @@ pub enum SessionCommand {
         /// Response channel
         response_tx: oneshot::Sender<Result<SessionId, SessionError>>,
     },
+    /// Fetch GitHub issues asynchronously
+    FetchIssuesAsync,
 }
 
 /// Events emitted by `SessionManager`
@@ -223,6 +225,11 @@ pub enum SessionEvent {
     HookReceived {
         /// Hook event
         event: crate::hooks::HookEvent,
+    },
+    /// GitHub issues fetched
+    IssuesFetched {
+        /// Fetched issues (or error message)
+        result: Result<Vec<crate::github::GitHubIssue>, String>,
     },
 }
 
@@ -378,8 +385,21 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                         .await;
                     let _ = response_tx.send(result);
                 }
+                SessionCommand::FetchIssuesAsync => {
+                    self.handle_fetch_issues_async();
+                }
             }
         }
+    }
+
+    fn handle_fetch_issues_async(&self) {
+        let event_tx = self.event_tx.clone();
+        tokio::spawn(async move {
+            let result = crate::github::fetch_issue_list()
+                .await
+                .map_err(|e| e.to_string());
+            let _ = event_tx.send(SessionEvent::IssuesFetched { result }).await;
+        });
     }
 
     fn handle_list_worktrees(&self) -> Vec<crate::worktree::WorktreeInfo> {

@@ -667,6 +667,8 @@ impl TuiApp {
                     .cmd_tx
                     .send(SessionCommand::RefreshWorktreesAsync)
                     .await;
+                // Fetch GitHub issues asynchronously
+                let _ = self.cmd_tx.send(SessionCommand::FetchIssuesAsync).await;
             }
             AppAction::HidePopup => {
                 self.state = AppState::Normal;
@@ -1378,6 +1380,20 @@ impl TuiApp {
                     event.session_id
                 );
             }
+            SessionEvent::IssuesFetched { result } => match result {
+                Ok(issues) => {
+                    self.issues = issues
+                        .into_iter()
+                        .map(|i| IssueItem::new(i.number, &i.title, i.labels_display()))
+                        .collect();
+                    if !self.issues.is_empty() {
+                        self.popup_state.issue_list.select(Some(0));
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to fetch issues: {e}");
+                }
+            },
         }
     }
 
