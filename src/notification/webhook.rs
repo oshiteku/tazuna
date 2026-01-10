@@ -181,8 +181,10 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let notifier =
-            WebhookNotifier::with_client(reqwest::Client::new(), format!("{}/webhook", mock_server.uri()));
+        let notifier = WebhookNotifier::with_client(
+            reqwest::Client::new(),
+            format!("{}/webhook", mock_server.uri()),
+        );
 
         let event = test_event(test_session_id());
         let result = notifier.send(&event, "test-session").await;
@@ -203,8 +205,10 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let notifier =
-            WebhookNotifier::with_client(reqwest::Client::new(), format!("{}/webhook", mock_server.uri()));
+        let notifier = WebhookNotifier::with_client(
+            reqwest::Client::new(),
+            format!("{}/webhook", mock_server.uri()),
+        );
 
         let event = test_event(test_session_id());
         // Note: send() returns Ok even on non-2xx responses (logs error internally)
