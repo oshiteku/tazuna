@@ -26,6 +26,51 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 Mouse events are captured by jinba for tab switching and scrolling.
 To select and copy text, use **Shift+drag** (standard terminal emulator behavior).
 
+## Configuration
+
+Config file location: `~/.config/jinba/config.toml`
+
+### Example
+
+```toml
+[session]
+max_sessions = 10
+
+[worktree]
+auto_cleanup = false
+branch_prefix = "jinba/"
+base_path = "~/.jinba/worktrees"
+pull_strategy = "merge"  # or "rebase"
+
+[notification]
+terminal_bell = true
+
+[notification.webhook]
+enabled = false
+url = ""
+
+[log]
+directory = "~/.local/share/jinba/logs"
+
+[claude]
+default_args = []
+```
+
+### Options
+
+| Section | Key | Default | Description |
+|---------|-----|---------|-------------|
+| session | max_sessions | 10 | Maximum concurrent sessions |
+| worktree | auto_cleanup | false | Auto-delete worktree on session end |
+| worktree | branch_prefix | "jinba/" | Prefix for auto-generated branches |
+| worktree | base_path | ~/.jinba/worktrees | Worktree storage location |
+| worktree | pull_strategy | "merge" | Pull strategy: "merge" or "rebase" |
+| notification | terminal_bell | true | Enable terminal bell |
+| notification.webhook | enabled | false | Enable webhook notifications |
+| notification.webhook | url | "" | Webhook URL (Slack, Discord, etc.) |
+| log | directory | ~/.local/share/jinba/logs | Session log directory |
+| claude | default_args | [] | Default Claude Code CLI arguments |
+
 ## Documentation
 
 See [requirements.md](./requirements.md) for detailed specifications.
