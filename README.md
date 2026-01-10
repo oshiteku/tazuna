@@ -105,6 +105,21 @@ default_args = []
 | log | directory | ~/.local/share/jinba/logs | Session log directory |
 | claude | default_args | [] | Default Claude Code CLI arguments |
 
+## Development
+
+### Pre-commit Hooks
+
+```bash
+# prek install
+cargo install --locked prek
+# or: brew install prek
+
+# enable hooks
+prek install
+```
+
+Hooks: `cargo fmt`, `cargo clippy`, `typos`, `trailing-whitespace`, etc.
+
 ## Documentation
 
 See [requirements.md](./requirements.md) for detailed specifications.

@@ -1,0 +1,5 @@
+[default.extend-words]
+# Crate name
+ratatui = "ratatui"
+# Test data (incomplete OSC sequence)
+Hel = "Hel"
