@@ -159,32 +159,31 @@ impl Config {
     /// Expand tilde in log directory path
     #[must_use]
     pub fn log_directory(&self) -> PathBuf {
-        let dir = &self.log.directory;
-        if let Some(stripped) = dir.strip_prefix("~/")
-            && let Some(home) = dirs::home_dir()
-        {
-            return home.join(stripped);
-        }
-        PathBuf::from(dir)
+        expand_tilde(&self.log.directory)
     }
 
     /// Expand tilde in worktree base path
     #[must_use]
     pub fn worktree_base_path(&self) -> PathBuf {
-        let dir = &self.worktree.base_path;
-        if let Some(stripped) = dir.strip_prefix("~/")
-            && let Some(home) = dirs::home_dir()
-        {
-            return home.join(stripped);
-        }
-        PathBuf::from(dir)
+        expand_tilde(&self.worktree.base_path)
     }
+}
+
+/// Expand `~/` prefix to home directory
+fn expand_tilde(path: &str) -> PathBuf {
+    if let Some(stripped) = path.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(stripped);
+    }
+    PathBuf::from(path)
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn default_config_values() {
@@ -257,35 +256,16 @@ mod tests {
     }
 
     #[test]
-    fn log_directory_expands_tilde() {
-        let config = Config::default();
-        let log_dir = config.log_directory();
-        // Should not start with ~ after expansion
-        assert!(!log_dir.to_string_lossy().starts_with('~'));
+    fn expand_tilde_replaces_home() {
+        let result = expand_tilde("~/some/path");
+        assert!(!result.to_string_lossy().starts_with('~'));
+        assert!(result.to_string_lossy().ends_with("some/path"));
     }
 
     #[test]
-    fn log_directory_absolute_path() {
-        let mut config = Config::default();
-        config.log.directory = "/absolute/path/logs".to_string();
-        let log_dir = config.log_directory();
-        assert_eq!(log_dir, PathBuf::from("/absolute/path/logs"));
-    }
-
-    #[test]
-    fn worktree_base_path_expands_tilde() {
-        let config = Config::default();
-        let base_path = config.worktree_base_path();
-        // Should not start with ~ after expansion
-        assert!(!base_path.to_string_lossy().starts_with('~'));
-    }
-
-    #[test]
-    fn worktree_base_path_absolute_path() {
-        let mut config = Config::default();
-        config.worktree.base_path = "/absolute/path/worktrees".to_string();
-        let base_path = config.worktree_base_path();
-        assert_eq!(base_path, PathBuf::from("/absolute/path/worktrees"));
+    fn expand_tilde_keeps_absolute() {
+        let result = expand_tilde("/absolute/path");
+        assert_eq!(result, PathBuf::from("/absolute/path"));
     }
 
     #[test]
@@ -293,30 +273,18 @@ mod tests {
         assert_eq!(PullStrategy::default(), PullStrategy::Merge);
     }
 
-    #[test]
-    fn pull_strategy_parse_merge() {
-        let toml_str = r#"
+    #[rstest]
+    #[case("merge", PullStrategy::Merge)]
+    #[case("rebase", PullStrategy::Rebase)]
+    fn pull_strategy_parse(#[case] strategy_str: &str, #[case] expected: PullStrategy) {
+        let toml_str = format!(
+            r#"
             [worktree]
-            pull_strategy = "merge"
-        "#;
-        let config: Config = toml::from_str(toml_str).expect("failed to parse toml");
-        assert_eq!(config.worktree.pull_strategy, PullStrategy::Merge);
-    }
-
-    #[test]
-    fn pull_strategy_parse_rebase() {
-        let toml_str = r#"
-            [worktree]
-            pull_strategy = "rebase"
-        "#;
-        let config: Config = toml::from_str(toml_str).expect("failed to parse toml");
-        assert_eq!(config.worktree.pull_strategy, PullStrategy::Rebase);
-    }
-
-    #[test]
-    fn default_config_has_merge_pull_strategy() {
-        let config = Config::default();
-        assert_eq!(config.worktree.pull_strategy, PullStrategy::Merge);
+            pull_strategy = "{strategy_str}"
+        "#
+        );
+        let config: Config = toml::from_str(&toml_str).expect("failed to parse toml");
+        assert_eq!(config.worktree.pull_strategy, expected);
     }
 
     #[test]
