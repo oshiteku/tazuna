@@ -1501,24 +1501,38 @@ impl TuiApp {
             SessionEvent::IssueActionsFetched {
                 issue_number,
                 result,
-            } => match result {
-                Ok(choices) if !choices.is_empty() => {
-                    self.state = AppState::ActionSelectPopup {
-                        issue_number,
-                        choices,
-                    };
-                    self.action_select_state = ActionSelectPopupState::new();
-                    self.action_select_state.list_state.select(Some(0));
+            } => {
+                // Guard: only process if still in IssueLoading state for this issue
+                // User may have cancelled (Esc/Ctrl-g) while claude -p was running
+                if !matches!(
+                    self.state,
+                    AppState::IssueLoading {
+                        issue_number: n,
+                        ..
+                    } if n == issue_number
+                ) {
+                    return;
                 }
-                Ok(_) => {
-                    self.show_error("No action choices generated".to_string());
-                    self.state = AppState::Normal;
+
+                match result {
+                    Ok(choices) if !choices.is_empty() => {
+                        self.state = AppState::ActionSelectPopup {
+                            issue_number,
+                            choices,
+                        };
+                        self.action_select_state = ActionSelectPopupState::new();
+                        self.action_select_state.list_state.select(Some(0));
+                    }
+                    Ok(_) => {
+                        self.show_error("No action choices generated".to_string());
+                        self.state = AppState::Normal;
+                    }
+                    Err(e) => {
+                        self.show_error(format!("Failed to generate actions: {e}"));
+                        self.state = AppState::Normal;
+                    }
                 }
-                Err(e) => {
-                    self.show_error(format!("Failed to generate actions: {e}"));
-                    self.state = AppState::Normal;
-                }
-            },
+            }
         }
     }
 
