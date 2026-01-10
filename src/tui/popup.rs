@@ -510,6 +510,76 @@ impl Widget for ErrorPopup<'_> {
     }
 }
 
+/// Session terminated popup widget
+pub struct SessionTerminatedPopup<'a> {
+    /// Session name
+    session_name: &'a str,
+    /// Exit code if available
+    exit_code: Option<i32>,
+}
+
+impl<'a> SessionTerminatedPopup<'a> {
+    /// Create new session terminated popup
+    #[must_use]
+    pub fn new(session_name: &'a str, exit_code: Option<i32>) -> Self {
+        Self {
+            session_name,
+            exit_code,
+        }
+    }
+}
+
+impl Widget for SessionTerminatedPopup<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        Clear.render(area, buf);
+
+        let block = Block::default()
+            .title(" Session Terminated ")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Yellow));
+
+        let inner = block.inner(area);
+        block.render(area, buf);
+
+        if inner.height > 0 && inner.width > 2 {
+            // Session name
+            let name_line = Line::from(vec![
+                Span::styled("Session: ", Style::default().fg(Color::Gray)),
+                Span::styled(self.session_name, Style::default().fg(Color::White)),
+            ]);
+            buf.set_line(
+                inner.x + 1,
+                inner.y + 1,
+                &name_line,
+                inner.width.saturating_sub(2),
+            );
+
+            // Exit code
+            let exit_text = match self.exit_code {
+                Some(code) => format!("Exit code: {code}"),
+                None => "Exit code: unknown".to_string(),
+            };
+            let exit_line = Line::from(Span::styled(exit_text, Style::default().fg(Color::Gray)));
+            buf.set_line(
+                inner.x + 1,
+                inner.y + 2,
+                &exit_line,
+                inner.width.saturating_sub(2),
+            );
+
+            // Hint
+            if inner.height > 4 {
+                let hint = Line::from(Span::styled(
+                    "[C] Close session  [K] Keep",
+                    Style::default().fg(Color::Cyan),
+                ));
+                let hint_y = inner.y + inner.height.saturating_sub(1);
+                buf.set_line(inner.x + 1, hint_y, &hint, inner.width.saturating_sub(2));
+            }
+        }
+    }
+}
+
 /// Combined workspace popup widget (sessions + worktrees + branch input)
 pub struct WorkspacePopup<'a> {
     /// Active sessions
@@ -605,7 +675,7 @@ impl<'a> WorkspacePopup<'a> {
         let list = List::new(items)
             .block(
                 Block::default()
-                    .title("Active Sessions (Enter: switch)")
+                    .title("Sessions (Enter: switch, d: close)")
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(border_color)),
             )
@@ -1065,7 +1135,7 @@ mod tests {
 
         let output = buffer_to_string(&buf);
         assert!(output.contains("New Branch"));
-        assert!(output.contains("Active Sessions"));
+        assert!(output.contains("Sessions"));
         assert!(output.contains("Worktrees"));
     }
 
@@ -1086,6 +1156,29 @@ mod tests {
         let output = buffer_to_string(&buf);
         assert!(output.contains("session-1"));
         assert!(output.contains("session-2"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_sessions_with_branches() {
+        let sessions = vec![
+            SessionItem::new("session-1", StatusIndicator::Running)
+                .branch(Some("feature/test".to_string())),
+            SessionItem::new("session-2", StatusIndicator::Terminated)
+                .branch(Some("bugfix/issue".to_string())),
+        ];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("session-1"));
+        assert!(output.contains("feature/test"));
+        assert!(output.contains("session-2"));
+        assert!(output.contains("bugfix/issue"));
     }
 
     #[test]
@@ -1461,5 +1554,56 @@ mod tests {
                 path: PathBuf::from("/b")
             }
         );
+    }
+
+    // === SessionTerminatedPopup tests ===
+
+    #[test]
+    fn session_terminated_popup_new() {
+        let popup = SessionTerminatedPopup::new("test-session", Some(0));
+        assert_eq!(popup.session_name, "test-session");
+        assert_eq!(popup.exit_code, Some(0));
+    }
+
+    #[test]
+    fn session_terminated_popup_renders() {
+        let popup = SessionTerminatedPopup::new("test-session", Some(0));
+        let area = Rect::new(0, 0, 50, 10);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Session Terminated"));
+        assert!(output.contains("Session:"));
+        assert!(output.contains("test-session"));
+        assert!(output.contains("Exit code: 0"));
+        assert!(output.contains("[C] Close session"));
+        assert!(output.contains("[K] Keep"));
+    }
+
+    #[test]
+    fn session_terminated_popup_renders_unknown_exit_code() {
+        let popup = SessionTerminatedPopup::new("test-session", None);
+        let area = Rect::new(0, 0, 50, 10);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Exit code: unknown"));
+    }
+
+    #[test]
+    fn session_terminated_popup_renders_small_area() {
+        let popup = SessionTerminatedPopup::new("test", Some(1));
+        let area = Rect::new(0, 0, 30, 4);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        // Small area may not show hint, but should show title
+        assert!(output.contains("Session Terminated"));
     }
 }

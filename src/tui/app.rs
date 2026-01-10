@@ -20,8 +20,8 @@ use crate::error::SessionError;
 use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{
-    ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, WorkspacePopup, WorkspacePopupState,
-    WorktreeItem, WorktreeLoadingState, centered_rect,
+    ConfirmQuitPopup, ErrorPopup, PopupSection, SessionItem, SessionTerminatedPopup,
+    WorkspacePopup, WorkspacePopupState, WorktreeItem, WorktreeLoadingState, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -56,6 +56,13 @@ pub enum AppState {
         message: String,
         /// State to return to after dismissing
         previous: PreviousState,
+    },
+    /// Session terminated popup (Close/Keep choice)
+    SessionTerminatedPopup {
+        /// Terminated session ID
+        session_id: SessionId,
+        /// Exit code if available
+        exit_code: Option<i32>,
     },
 }
 
@@ -124,6 +131,8 @@ pub enum AppAction {
     CrossSectionNext,
     /// Cross-section navigation: previous item (reverse wrap)
     CrossSectionPrev,
+    /// Close terminated session (remove from list + cleanup worktree)
+    CloseSession { id: SessionId },
 }
 
 /// Session snapshot for display
@@ -261,6 +270,28 @@ impl TuiApp {
             AppState::WorkspacePopup => self.handle_key_workspace_popup(key),
             AppState::ConfirmQuit => self.handle_key_confirm_quit(key),
             AppState::ErrorPopup { .. } => self.handle_key_error_popup(key),
+            AppState::SessionTerminatedPopup { session_id, .. } => {
+                self.handle_key_session_terminated_popup(key, session_id)
+            }
+        }
+    }
+
+    /// Handle key event in session terminated popup
+    fn handle_key_session_terminated_popup(
+        &mut self,
+        key: KeyEvent,
+        session_id: SessionId,
+    ) -> Option<AppAction> {
+        match key.code {
+            KeyCode::Char('c' | 'C') => {
+                self.state = AppState::Normal;
+                Some(AppAction::CloseSession { id: session_id })
+            }
+            KeyCode::Char('k' | 'K') | KeyCode::Esc => {
+                self.state = AppState::Normal;
+                None
+            }
+            _ => None,
         }
     }
 
@@ -371,7 +402,20 @@ impl TuiApp {
             KeyCode::Char('j') | KeyCode::Down => Some(AppAction::SelectNext),
             KeyCode::Char('k') | KeyCode::Up => Some(AppAction::SelectPrev),
             KeyCode::Enter => Some(AppAction::ConfirmSelection),
+            KeyCode::Char('d') => self.selected_session_for_close(),
             _ => None,
+        }
+    }
+
+    /// Get selected session for close action (only terminated sessions)
+    fn selected_session_for_close(&self) -> Option<AppAction> {
+        let idx = self.popup_state.session_list.selected()?;
+        let session = self.sessions.get(idx)?;
+        // Only allow close for terminated sessions
+        if matches!(session.status, SessionStatus::Terminated { .. }) {
+            Some(AppAction::CloseSession { id: session.id })
+        } else {
+            None
         }
     }
 
@@ -583,6 +627,9 @@ impl TuiApp {
             AppAction::CrossSectionPrev => {
                 self.cross_section_prev();
             }
+            AppAction::CloseSession { id } => {
+                self.close_session(id).await;
+            }
         }
         Ok(())
     }
@@ -654,6 +701,50 @@ impl TuiApp {
             result?;
         }
         Ok(())
+    }
+
+    /// Close terminated session (remove from list + cleanup worktree)
+    async fn close_session(&mut self, id: SessionId) {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        if self
+            .cmd_tx
+            .send(SessionCommand::CloseSession { id, response_tx })
+            .await
+            .is_err()
+        {
+            self.show_error("Failed to send close command".to_string());
+            return;
+        }
+
+        // Wait for response
+        match response_rx.await {
+            Ok(Ok(_worktree_path)) => {
+                // Remove from local list
+                self.sessions.retain(|s| s.id != id);
+                self.terminal_buffers.remove(&id);
+                self.scroll_offsets.remove(&id);
+
+                // Adjust active_idx if needed
+                if self.active_idx >= self.sessions.len() && !self.sessions.is_empty() {
+                    self.active_idx = self.sessions.len() - 1;
+                }
+
+                // Adjust popup selection if needed
+                if let Some(selected) = self.popup_state.session_list.selected()
+                    && selected >= self.sessions.len()
+                {
+                    if self.sessions.is_empty() {
+                        self.popup_state.session_list.select(None);
+                    } else {
+                        self.popup_state
+                            .session_list
+                            .select(Some(self.sessions.len() - 1));
+                    }
+                }
+            }
+            Ok(Err(e)) => self.show_error(e.to_string()),
+            Err(_) => self.show_error("Session manager disconnected".to_string()),
+        }
     }
 
     /// Refresh worktrees list from `SessionManager`
@@ -890,6 +981,7 @@ impl TuiApp {
     }
 
     /// Handle session event from manager
+    #[allow(clippy::too_many_lines)]
     pub fn handle_session_event(&mut self, event: SessionEvent) {
         match event {
             SessionEvent::Created { id, branch } => {
@@ -924,6 +1016,19 @@ impl TuiApp {
             SessionEvent::Terminated { id, exit_code } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
                     session.status = SessionStatus::Terminated { exit_code };
+                }
+
+                // Show popup if currently viewing this session (and in Normal state)
+                if matches!(self.state, AppState::Normal)
+                    && self
+                        .sessions
+                        .get(self.active_idx)
+                        .is_some_and(|s| s.id == id)
+                {
+                    self.state = AppState::SessionTerminatedPopup {
+                        session_id: id,
+                        exit_code,
+                    };
                 }
             }
             SessionEvent::Error { id, error } => {
@@ -1067,6 +1172,19 @@ impl TuiApp {
             AppState::ErrorPopup { ref message, .. } => {
                 let popup_area = centered_rect(50, 30, area);
                 let popup = ErrorPopup::new(message);
+                frame.render_widget(popup, popup_area);
+            }
+            AppState::SessionTerminatedPopup {
+                session_id,
+                exit_code,
+            } => {
+                let popup_area = centered_rect(50, 25, area);
+                let session_name = self
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == session_id)
+                    .map_or("Session", |s| &s.name);
+                let popup = SessionTerminatedPopup::new(session_name, exit_code);
                 frame.render_widget(popup, popup_area);
             }
             AppState::Normal => {}
@@ -2706,5 +2824,201 @@ mod tests {
         app.dispatch(AppAction::CrossSectionPrev).await.unwrap();
 
         assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+    }
+
+    // Session close tests
+    #[test]
+    fn test_session_terminated_popup_shows_on_active_session() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+
+        app.handle_session_event(SessionEvent::Created { id, branch: None });
+
+        // Terminate the active session
+        app.handle_session_event(SessionEvent::Terminated {
+            id,
+            exit_code: Some(0),
+        });
+
+        // Should show termination popup
+        assert!(matches!(
+            app.state,
+            AppState::SessionTerminatedPopup {
+                session_id,
+                exit_code: Some(0)
+            } if session_id == id
+        ));
+    }
+
+    #[test]
+    fn test_session_terminated_popup_not_shown_for_inactive_session() {
+        let (mut app, _rx) = create_test_app();
+        let id1 = SessionId::new_v4();
+        let id2 = SessionId::new_v4();
+
+        app.handle_session_event(SessionEvent::Created {
+            id: id1,
+            branch: None,
+        });
+        app.handle_session_event(SessionEvent::Created {
+            id: id2,
+            branch: None,
+        });
+
+        // Switch to first session (id1)
+        app.active_idx = 0;
+
+        // Terminate id2 (not active)
+        app.handle_session_event(SessionEvent::Terminated {
+            id: id2,
+            exit_code: Some(0),
+        });
+
+        // Should NOT show popup for non-active session
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_session_terminated_popup_key_close_lowercase() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.sessions.push(SessionSnapshot {
+            id,
+            name: "test".to_string(),
+            status: SessionStatus::Terminated { exit_code: Some(0) },
+            branch: None,
+        });
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, Some(AppAction::CloseSession { id }));
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_session_terminated_popup_key_close_uppercase() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.sessions.push(SessionSnapshot {
+            id,
+            name: "test".to_string(),
+            status: SessionStatus::Terminated { exit_code: Some(0) },
+            branch: None,
+        });
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, Some(AppAction::CloseSession { id }));
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_session_terminated_popup_key_keep_uppercase() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('K'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, None);
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_session_terminated_popup_unhandled_key() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        // Unhandled key returns None, state unchanged
+        assert_eq!(action, None);
+        assert!(matches!(app.state, AppState::SessionTerminatedPopup { .. }));
+    }
+
+    #[test]
+    fn test_session_terminated_popup_key_keep() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, None);
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_session_terminated_popup_key_esc() {
+        let (mut app, _rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.state = AppState::SessionTerminatedPopup {
+            session_id: id,
+            exit_code: Some(0),
+        };
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, None);
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_close_session_only_for_terminated() {
+        let (mut app, _rx) = create_test_app();
+        let id_running = SessionId::new_v4();
+        let id_terminated = SessionId::new_v4();
+
+        app.sessions.push(SessionSnapshot {
+            id: id_running,
+            name: "running".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.sessions.push(SessionSnapshot {
+            id: id_terminated,
+            name: "terminated".to_string(),
+            status: SessionStatus::Terminated { exit_code: Some(0) },
+            branch: None,
+        });
+
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Sessions;
+
+        // Select running session - 'd' should return None
+        app.popup_state.session_list.select(Some(0));
+        let key = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+
+        // Select terminated session - 'd' should return CloseSession
+        app.popup_state.session_list.select(Some(1));
+        let key = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CloseSession { id: id_terminated }));
     }
 }

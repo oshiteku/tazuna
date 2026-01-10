@@ -126,6 +126,13 @@ pub enum SessionCommand {
         /// Path to the worktree to pull
         path: PathBuf,
     },
+    /// Close terminated session (remove from TUI, cleanup worktree)
+    CloseSession {
+        /// Session to close
+        id: SessionId,
+        /// Response channel (returns worktree path if cleaned)
+        response_tx: oneshot::Sender<Result<Option<PathBuf>, SessionError>>,
+    },
 }
 
 /// Events emitted by `SessionManager`
@@ -315,6 +322,10 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 }
                 SessionCommand::PullWorktreeAsync { path } => {
                     self.handle_pull_worktree_async(&path);
+                }
+                SessionCommand::CloseSession { id, response_tx } => {
+                    let result = self.handle_close_session(id);
+                    let _ = response_tx.send(result);
                 }
             }
         }
@@ -642,6 +653,22 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         self.sessions.remove(&id);
 
         Ok(())
+    }
+
+    /// Close terminated session (remove from manager)
+    ///
+    /// Unlike `handle_terminate`, this assumes the process has already exited.
+    /// Worktree is preserved for later use.
+    fn handle_close_session(&mut self, id: SessionId) -> Result<Option<PathBuf>, SessionError> {
+        let state = self
+            .sessions
+            .get(&id)
+            .ok_or_else(|| SessionError::NotFound { id: id.to_string() })?;
+
+        let worktree_path = state.session.worktree_path.clone();
+        self.sessions.remove(&id);
+
+        Ok(worktree_path)
     }
 
     fn handle_input(&mut self, id: SessionId, data: &[u8]) {
@@ -1811,5 +1838,123 @@ mod tests {
         let pty = MockPty::new();
         let manager: TestManager = create_test_manager(pty, event_tx);
         assert_eq!(manager.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn close_session_removes_session() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: None,
+                rows: 24,
+                cols: 80,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Close session
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CloseSession { id, response_tx })
+            .await
+            .expect("send failed");
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+
+        // List sessions (should be empty)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::List { response_tx })
+            .await
+            .expect("send failed");
+        let sessions = response_rx.await.expect("response failed");
+        assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn close_session_not_found() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Close non-existent session
+        let fake_id = SessionId::new_v4();
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CloseSession {
+                id: fake_id,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::NotFound { .. })));
+    }
+
+    #[tokio::test]
+    async fn close_session_preserves_worktree() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager =
+            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session with worktree
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: Some("test-branch".to_string()),
+                rows: 24,
+                cols: 80,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        let id = response_rx
+            .await
+            .expect("response failed")
+            .expect("create failed");
+
+        // Close session (worktree preserved)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CloseSession { id, response_tx })
+            .await
+            .expect("send failed");
+        let result = response_rx.await.expect("response failed");
+
+        // Should return Ok with Some(path) - worktree path returned but not cleaned up
+        assert!(result.is_ok());
+        let worktree_path = result.unwrap();
+        assert!(worktree_path.is_some());
     }
 }
