@@ -157,12 +157,15 @@ impl HookEvent {
     }
 
     /// Check if event requires user attention
+    ///
+    /// Only `Notification` requires attention because it covers user-facing cases:
+    /// - `permission_prompt`: permission needed (same as `PermissionRequest`)
+    /// - `idle_prompt`: Claude idle
+    ///
+    /// `PermissionRequest` is excluded to avoid duplicate notifications.
     #[must_use]
     pub fn requires_attention(&self) -> bool {
-        matches!(
-            self.event_type,
-            HookEventType::PermissionRequest | HookEventType::Notification
-        )
+        matches!(self.event_type, HookEventType::Notification)
     }
 }
 
@@ -248,7 +251,8 @@ mod tests {
             event.message(),
             Some("Permission requested for: Edit".to_string())
         );
-        assert!(event.requires_attention());
+        // PermissionRequest should NOT require attention (Notification covers this)
+        assert!(!event.requires_attention());
     }
 
     #[test]
