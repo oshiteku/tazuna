@@ -41,6 +41,27 @@ pub enum PreviousState {
     WorkspacePopup,
 }
 
+/// Phase of issue loading process
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueLoadingPhase {
+    /// Fetching issue details from GitHub
+    #[default]
+    FetchingIssue,
+    /// Generating action choices via claude -p
+    GeneratingActions,
+}
+
+impl IssueLoadingPhase {
+    /// Returns display message for this phase
+    #[must_use]
+    pub const fn message(&self) -> &'static str {
+        match self {
+            Self::FetchingIssue => "Fetching issue...",
+            Self::GeneratingActions => "Generating actions...",
+        }
+    }
+}
+
 /// Application state machine
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AppState {
@@ -69,6 +90,8 @@ pub enum AppState {
     IssueLoading {
         /// Issue number being loaded
         issue_number: u32,
+        /// Current loading phase
+        phase: IssueLoadingPhase,
     },
     /// Action selection popup for issue
     ActionSelectPopup {
@@ -218,6 +241,8 @@ pub struct TuiApp {
     pending_auto_input: Option<(SessionId, Vec<crate::session::AutoInputStep>)>,
     /// Action select popup state
     action_select_state: ActionSelectPopupState,
+    /// Throbber state for `IssueLoading` popup
+    issue_loading_throbber: throbber_widgets_tui::ThrobberState,
 }
 
 impl TuiApp {
@@ -248,6 +273,7 @@ impl TuiApp {
             should_quit: false,
             pending_auto_input: None,
             action_select_state: ActionSelectPopupState::new(),
+            issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
         }
     }
 
@@ -785,6 +811,7 @@ impl TuiApp {
                 // Transition to IssueLoading state and spawn async task
                 self.state = AppState::IssueLoading {
                     issue_number: number,
+                    phase: IssueLoadingPhase::FetchingIssue,
                 };
                 let _ = self
                     .cmd_tx
@@ -1409,6 +1436,20 @@ impl TuiApp {
                     tracing::warn!("Failed to fetch issues: {e}");
                 }
             },
+            SessionEvent::IssueFetched { issue_number } => {
+                // Phase 1 complete: transition to generating actions phase
+                if let AppState::IssueLoading {
+                    issue_number: current_issue,
+                    ..
+                } = self.state
+                    && current_issue == issue_number
+                {
+                    self.state = AppState::IssueLoading {
+                        issue_number,
+                        phase: IssueLoadingPhase::GeneratingActions,
+                    };
+                }
+            }
             SessionEvent::IssueActionsFetched {
                 issue_number,
                 result,
@@ -1532,15 +1573,54 @@ impl TuiApp {
                 let popup = SessionTerminatedPopup::new(session_name, exit_code);
                 frame.render_widget(popup, popup_area);
             }
-            AppState::IssueLoading { issue_number } => {
-                // Show loading spinner for issue
-                let popup_area = centered_rect(40, 15, area);
-                let block = ratatui::widgets::Block::default()
-                    .title(format!(" Loading Issue #{issue_number}... "))
-                    .borders(ratatui::widgets::Borders::ALL)
-                    .border_style(ratatui::style::Style::default().fg(ratatui::style::Color::Cyan));
-                frame.render_widget(ratatui::widgets::Clear, popup_area);
+            AppState::IssueLoading {
+                issue_number,
+                phase,
+            } => {
+                use ratatui::layout::Alignment;
+                use ratatui::style::{Color, Style};
+                use ratatui::widgets::{Block, Borders, Clear, Paragraph, StatefulWidget};
+                use throbber_widgets_tui::{Throbber, WhichUse};
+
+                // Show loading popup with phase-specific message + throbber
+                let popup_area = centered_rect(50, 7, area);
+                let block = Block::default()
+                    .title(format!(" Issue #{issue_number} "))
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Cyan));
+
+                // Compute inner area before rendering block
+                let inner = block.inner(popup_area);
+                frame.render_widget(Clear, popup_area);
                 frame.render_widget(block, popup_area);
+
+                // Split inner into message area and hint area
+                let chunks = ratatui::layout::Layout::vertical([
+                    ratatui::layout::Constraint::Length(1), // spacing
+                    ratatui::layout::Constraint::Length(1), // throbber + message
+                    ratatui::layout::Constraint::Length(1), // spacing
+                    ratatui::layout::Constraint::Length(1), // hint
+                ])
+                .split(inner);
+
+                // Render throbber with phase message
+                let throbber = Throbber::default()
+                    .label(phase.message())
+                    .style(Style::default().fg(Color::Cyan))
+                    .throbber_style(Style::default().fg(Color::Yellow))
+                    .use_type(WhichUse::Spin);
+                StatefulWidget::render(
+                    throbber,
+                    chunks[1],
+                    frame.buffer_mut(),
+                    &mut self.issue_loading_throbber,
+                );
+
+                // Render hint
+                let hint = Paragraph::new("[Esc: cancel]")
+                    .style(Style::default().fg(Color::DarkGray))
+                    .alignment(Alignment::Center);
+                frame.render_widget(hint, chunks[3]);
             }
             AppState::ActionSelectPopup {
                 issue_number,
@@ -1593,9 +1673,12 @@ impl TuiApp {
                 }
             }
 
-            // Animate throbber when loading
+            // Animate throbbers when loading
             if self.popup_state.loading != WorktreeLoadingState::Idle {
                 self.popup_state.throbber_state.calc_next();
+            }
+            if matches!(self.state, AppState::IssueLoading { .. }) {
+                self.issue_loading_throbber.calc_next();
             }
 
             // Check quit

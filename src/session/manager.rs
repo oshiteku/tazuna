@@ -236,6 +236,11 @@ pub enum SessionEvent {
         /// Fetched issues (or error message)
         result: Result<Vec<crate::github::GitHubIssue>, String>,
     },
+    /// Single issue fetched (phase 1 of issue loading)
+    IssueFetched {
+        /// Issue number
+        issue_number: u32,
+    },
     /// Action choices generated for a GitHub issue
     IssueActionsFetched {
         /// Issue number
@@ -420,12 +425,29 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
     fn handle_generate_issue_actions(&self, issue_number: u32) {
         let event_tx = self.event_tx.clone();
         tokio::spawn(async move {
-            let result = async {
-                let issue = crate::github::fetch_issue(issue_number).await?;
-                crate::github::generate_choices(&issue).await
-            }
-            .await
-            .map_err(|e| e.to_string());
+            // Phase 1: Fetch issue
+            let issue = match crate::github::fetch_issue(issue_number).await {
+                Ok(issue) => issue,
+                Err(e) => {
+                    let _ = event_tx
+                        .send(SessionEvent::IssueActionsFetched {
+                            issue_number,
+                            result: Err(e.to_string()),
+                        })
+                        .await;
+                    return;
+                }
+            };
+
+            // Notify phase 1 complete
+            let _ = event_tx
+                .send(SessionEvent::IssueFetched { issue_number })
+                .await;
+
+            // Phase 2: Generate action choices
+            let result = crate::github::generate_choices(&issue)
+                .await
+                .map_err(|e| e.to_string());
 
             let _ = event_tx
                 .send(SessionEvent::IssueActionsFetched {
