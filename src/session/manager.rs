@@ -182,8 +182,8 @@ pub enum SessionEvent {
     WorktreePulled {
         /// Path of the pulled worktree
         path: PathBuf,
-        /// Result of the pull operation
-        result: Result<(), String>,
+        /// Result of the pull operation (includes updated git status on success)
+        result: Result<crate::worktree::GitWorktreeStatus, String>,
     },
     /// Hook event received from Claude Code
     HookReceived {
@@ -401,10 +401,16 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
     }
 
     fn handle_pull_worktree_async(&self, path: &Path) {
-        let result = self.handle_pull_worktree(path).map_err(|e| e.to_string());
+        let result = self.handle_pull_worktree(path).and_then(|()| {
+            self.worktree
+                .as_ref()
+                .ok_or(SessionError::WorktreeNotConfigured)?
+                .get_status(path)
+                .map_err(SessionError::Worktree)
+        });
         let _ = self.event_tx.try_send(SessionEvent::WorktreePulled {
             path: path.to_path_buf(),
-            result,
+            result: result.map_err(|e| e.to_string()),
         });
     }
 

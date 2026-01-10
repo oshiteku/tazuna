@@ -838,9 +838,14 @@ impl TuiApp {
                     }
                 }
             }
-            SessionEvent::WorktreePulled { path: _, result } => {
-                if let Err(e) = result {
-                    self.show_error(e);
+            SessionEvent::WorktreePulled { path, result } => {
+                match result {
+                    Ok(status) => {
+                        if let Some(item) = self.worktrees.iter_mut().find(|w| w.path == path) {
+                            item.status = status;
+                        }
+                    }
+                    Err(e) => self.show_error(e),
                 }
                 self.popup_state.loading = WorktreeLoadingState::Idle;
             }
@@ -2192,5 +2197,50 @@ mod tests {
     #[test]
     fn test_previous_state_default() {
         assert_eq!(PreviousState::default(), PreviousState::Normal);
+    }
+
+    #[test]
+    fn test_worktree_pulled_updates_status() {
+        let (mut app, _rx) = create_test_app();
+        let path = PathBuf::from("/test/worktree");
+
+        // Add a worktree item
+        app.worktrees.push(WorktreeItem {
+            display_name: "worktree".to_string(),
+            branch: "main".to_string(),
+            path: path.clone(),
+            status: GitWorktreeStatus::default(),
+        });
+
+        // Simulate WorktreePulled event with new status
+        let new_status = GitWorktreeStatus {
+            dirty: true,
+            ahead: 2,
+            behind: 1,
+            detached: false,
+            no_upstream: false,
+        };
+        app.handle_session_event(SessionEvent::WorktreePulled {
+            path: path.clone(),
+            result: Ok(new_status.clone()),
+        });
+
+        // Status should be updated
+        assert_eq!(app.worktrees[0].status, new_status);
+        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+    }
+
+    #[test]
+    fn test_worktree_pulled_error_shows_error() {
+        let (mut app, _rx) = create_test_app();
+        let path = PathBuf::from("/test/worktree");
+
+        app.handle_session_event(SessionEvent::WorktreePulled {
+            path,
+            result: Err("Pull failed".to_string()),
+        });
+
+        assert!(matches!(app.state, AppState::ErrorPopup { .. }));
+        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
     }
 }

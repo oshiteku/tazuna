@@ -373,6 +373,7 @@ impl WorktreeManager for NativeWorktreeManager {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use serial_test::serial;
     use std::process::Command;
     use tempfile::TempDir;
 
@@ -585,6 +586,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn discover_from_worktree_finds_main_repo() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
@@ -613,6 +615,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn discover_from_main_repo_works() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
@@ -628,6 +631,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn list_worktrees_from_worktree_sees_all() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
