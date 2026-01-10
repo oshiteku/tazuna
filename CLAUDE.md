@@ -39,5 +39,5 @@ Comment on issue via `gh issue comment` after each logical step:
 prek run --all-files  # fmt, clippy, typos, etc.
 cargo build
 cargo test
-cargo tarpaulin --skip-clean --fail-under 80
+cargo tarpaulin --skip-clean --fail-under 85
 ```
