@@ -1,0 +1,5 @@
+---
+source: src/tui/tabs.rs
+expression: "render_to_snapshot(tab_bar, 40, 1)"
+---
+[G]●[G] [Gy]t[Gy]a[Gy]b[Gy]-[Gy]a[dG] [dG]|[dG] [G]●[G] [W+B]t[W+B]a[W+B]b[W+B]-[W+B]b[dG] [dG]|[dG]

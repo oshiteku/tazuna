@@ -1,0 +1,4 @@
+---
+source: src/tui/terminal.rs
+expression: "render_to_snapshot(view, 20, 3)"
+---

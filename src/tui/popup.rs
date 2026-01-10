@@ -1606,4 +1606,40 @@ mod tests {
         // Small area may not show hint, but should show title
         assert!(output.contains("Session Terminated"));
     }
+
+    mod snapshots {
+        use super::*;
+        use crate::tui::test_utils::render_to_snapshot;
+        use insta::assert_snapshot;
+
+        #[test]
+        fn confirm_quit_no_selected() {
+            let popup = ConfirmQuitPopup::new();
+            assert_snapshot!(render_to_snapshot(popup, 40, 6));
+        }
+
+        #[test]
+        fn confirm_quit_yes_selected() {
+            let popup = ConfirmQuitPopup::new().select_yes();
+            assert_snapshot!(render_to_snapshot(popup, 40, 6));
+        }
+
+        #[test]
+        fn error_popup_short_message() {
+            let popup = ErrorPopup::new("Connection failed");
+            assert_snapshot!(render_to_snapshot(popup, 40, 8));
+        }
+
+        #[test]
+        fn session_terminated_with_exit_code() {
+            let popup = SessionTerminatedPopup::new("my-session", Some(0));
+            assert_snapshot!(render_to_snapshot(popup, 45, 8));
+        }
+
+        #[test]
+        fn session_terminated_unknown_exit() {
+            let popup = SessionTerminatedPopup::new("crashed", None);
+            assert_snapshot!(render_to_snapshot(popup, 45, 8));
+        }
+    }
 }

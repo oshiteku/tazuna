@@ -1,0 +1,12 @@
+---
+source: src/tui/popup.rs
+expression: "render_to_snapshot(popup, 45, 8)"
+---
+[Y]┌[Y] [Y]S[Y]e[Y]s[Y]s[Y]i[Y]o[Y]n[Y] [Y]T[Y]e[Y]r[Y]m[Y]i[Y]n[Y]a[Y]t[Y]e[Y]d[Y] [Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┐
+[Y]│                                           [Y]│
+[Y]│ [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]:[Gy] [W]c[W]r[W]a[W]s[W]h[W]e[W]d                          [Y]│
+[Y]│ [Gy]E[Gy]x[Gy]i[Gy]t[Gy] [Gy]c[Gy]o[Gy]d[Gy]e[Gy]:[Gy] [Gy]u[Gy]n[Gy]k[Gy]n[Gy]o[Gy]w[Gy]n                        [Y]│
+[Y]│                                           [Y]│
+[Y]│                                           [Y]│
+[Y]│ [C][[C]C[C]][C] [C]C[C]l[C]o[C]s[C]e[C] [C]s[C]e[C]s[C]s[C]i[C]o[C]n[C] [C] [C][[C]K[C]][C] [C]K[C]e[C]e[C]p               [Y]│
+[Y]└[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┘
