@@ -11,11 +11,11 @@ use tokio::sync::mpsc;
 use crate::error::SessionError;
 use crate::session::{SessionCommand, SessionEvent, SessionId};
 use crate::tui::popup::{
-    ActionSelectPopupState, IssueItem, WorkspacePopupState, WorktreeItem, WorktreeLoadingState,
+    ActionSelectPopupState, IssueItem, LoadingOperation, WorkspacePopupState, WorktreeItem,
 };
 
 use super::action::AppAction;
-use super::state::{AppState, IssueLoadingPhase, PreviousState, SessionSnapshot};
+use super::state::{AppState, SessionSnapshot};
 
 /// TUI application
 #[allow(clippy::struct_excessive_bools)]
@@ -160,7 +160,7 @@ impl TuiApp {
                     self.popup_state.worktree_list.select(Some(0));
                 }
                 // Async fetch + status update (background)
-                self.popup_state.loading = WorktreeLoadingState::Fetching;
+                self.popup_state.loading = LoadingOperation::Fetching;
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::RefreshWorktreesAsync)
@@ -221,14 +221,14 @@ impl TuiApp {
                 Err(e) => self.show_error(e.to_string()),
             },
             AppAction::DeleteWorktree { path } => {
-                self.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+                self.popup_state.loading = LoadingOperation::Deleting { path: path.clone() };
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::DeleteWorktreeAsync { path })
                     .await;
             }
             AppAction::PullWorktree { path } => {
-                self.popup_state.loading = WorktreeLoadingState::Pulling { path: path.clone() };
+                self.popup_state.loading = LoadingOperation::Pulling { path: path.clone() };
                 let _ = self
                     .cmd_tx
                     .send(SessionCommand::PullWorktreeAsync { path })
@@ -253,10 +253,11 @@ impl TuiApp {
                 self.popup_state.prev_section();
             }
             AppAction::DismissError => {
-                if let AppState::ErrorPopup { previous, .. } = self.state {
-                    self.state = match previous {
-                        PreviousState::Normal => AppState::Normal,
-                        PreviousState::WorkspacePopup => AppState::WorkspacePopup,
+                if let AppState::ErrorPopup { from_popup, .. } = self.state {
+                    self.state = if from_popup {
+                        AppState::WorkspacePopup
+                    } else {
+                        AppState::Normal
                     };
                 }
             }
@@ -273,7 +274,9 @@ impl TuiApp {
                 // Transition to IssueLoading state and spawn async task
                 self.state = AppState::IssueLoading {
                     issue_number: number,
-                    phase: IssueLoadingPhase::FetchingIssue,
+                    phase: LoadingOperation::FetchingIssue {
+                        issue_number: number,
+                    },
                 };
                 let _ = self
                     .cmd_tx
@@ -400,7 +403,7 @@ impl TuiApp {
             }
 
             // Animate throbbers when loading
-            if self.popup_state.loading != WorktreeLoadingState::Idle {
+            if self.popup_state.loading != LoadingOperation::Idle {
                 self.popup_state.throbber_state.calc_next();
             }
             if matches!(self.state, AppState::IssueLoading { .. }) {
@@ -1681,7 +1684,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ErrorPopup {
             message: "test error".to_string(),
-            previous: PreviousState::Normal,
+            from_popup: false,
         };
 
         let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -1694,7 +1697,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ErrorPopup {
             message: "test error".to_string(),
-            previous: PreviousState::Normal,
+            from_popup: false,
         };
 
         let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
@@ -1707,7 +1710,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ErrorPopup {
             message: "test error".to_string(),
-            previous: PreviousState::Normal,
+            from_popup: false,
         };
 
         let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
@@ -1720,7 +1723,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ErrorPopup {
             message: "test error".to_string(),
-            previous: PreviousState::Normal,
+            from_popup: false,
         };
 
         app.dispatch(AppAction::DismissError).await.unwrap();
@@ -1732,7 +1735,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::ErrorPopup {
             message: "test error".to_string(),
-            previous: PreviousState::WorkspacePopup,
+            from_popup: true,
         };
 
         app.dispatch(AppAction::DismissError).await.unwrap();
@@ -1749,7 +1752,7 @@ mod tests {
         assert!(matches!(
             app.state,
             AppState::ErrorPopup {
-                previous: PreviousState::Normal,
+                from_popup: false,
                 ..
             }
         ));
@@ -1765,15 +1768,10 @@ mod tests {
         assert!(matches!(
             app.state,
             AppState::ErrorPopup {
-                previous: PreviousState::WorkspacePopup,
+                from_popup: true,
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn test_previous_state_default() {
-        assert_eq!(PreviousState::default(), PreviousState::Normal);
     }
 
     #[test]
@@ -1804,7 +1802,7 @@ mod tests {
 
         // Status should be updated
         assert_eq!(app.worktrees[0].status, new_status);
-        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
     }
 
     #[test]
@@ -1818,7 +1816,7 @@ mod tests {
         });
 
         assert!(matches!(app.state, AppState::ErrorPopup { .. }));
-        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
     }
 
     // === Emacs-style navigation tests ===
@@ -2484,7 +2482,7 @@ mod tests {
             let (mut app, _rx) = create_test_app();
             app.state = AppState::ErrorPopup {
                 message: "Failed to create worktree: branch already exists".to_string(),
-                previous: PreviousState::WorkspacePopup,
+                from_popup: true,
             };
             let output = render_app_to_string(&mut app, 80, 24);
             assert_snapshot!(output);
@@ -2565,7 +2563,7 @@ mod tests {
     #[test]
     fn test_worktrees_refreshed_updates_list() {
         let (mut app, _rx) = create_test_app();
-        app.popup_state.loading = WorktreeLoadingState::Fetching;
+        app.popup_state.loading = LoadingOperation::Fetching;
 
         let worktrees = vec![
             crate::worktree::WorktreeInfo {
@@ -2586,7 +2584,7 @@ mod tests {
         app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees });
 
         assert_eq!(app.worktrees.len(), 2);
-        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
         assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
     }
 
@@ -2636,7 +2634,7 @@ mod tests {
             GitWorktreeStatus::default(),
         ));
         app.popup_state.worktree_list.select(Some(0));
-        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+        app.popup_state.loading = LoadingOperation::Deleting { path: path.clone() };
 
         app.handle_session_event(SessionEvent::WorktreeDeleted {
             path,
@@ -2644,7 +2642,7 @@ mod tests {
         });
 
         assert!(app.worktrees.is_empty());
-        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
         assert_eq!(app.popup_state.worktree_list.selected(), None);
     }
 
@@ -2653,7 +2651,7 @@ mod tests {
         let (mut app, _rx) = create_test_app_with_worktrees(3);
         let path = app.worktrees[2].path.clone();
         app.popup_state.worktree_list.select(Some(2)); // Last item selected
-        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+        app.popup_state.loading = LoadingOperation::Deleting { path: path.clone() };
 
         app.handle_session_event(SessionEvent::WorktreeDeleted {
             path,
@@ -2668,7 +2666,7 @@ mod tests {
     fn test_worktree_deleted_error_shows_error_popup() {
         let (mut app, _rx) = create_test_app_with_worktrees(1);
         let path = app.worktrees[0].path.clone();
-        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+        app.popup_state.loading = LoadingOperation::Deleting { path: path.clone() };
 
         app.handle_session_event(SessionEvent::WorktreeDeleted {
             path,
@@ -2677,7 +2675,7 @@ mod tests {
 
         assert!(matches!(app.state, AppState::ErrorPopup { .. }));
         assert_eq!(app.worktrees.len(), 1); // Not removed
-        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
     }
 
     #[test]
@@ -2757,7 +2755,7 @@ mod tests {
 
         assert!(matches!(
             app.popup_state.loading,
-            WorktreeLoadingState::Deleting { .. }
+            LoadingOperation::Deleting { .. }
         ));
 
         // Verify command sent
@@ -2780,7 +2778,7 @@ mod tests {
 
         assert!(matches!(
             app.popup_state.loading,
-            WorktreeLoadingState::Pulling { .. }
+            LoadingOperation::Pulling { .. }
         ));
 
         if let Ok(SessionCommand::PullWorktreeAsync { path: cmd_path }) = rx.try_recv() {
@@ -2963,24 +2961,7 @@ mod tests {
     }
 
     // === Phase 7: GitHub Issue Integration tests (PR #94) ===
-
-    #[test]
-    fn test_issue_loading_phase_messages() {
-        assert_eq!(
-            IssueLoadingPhase::FetchingIssue.message(),
-            "Fetching issue..."
-        );
-        assert_eq!(
-            IssueLoadingPhase::GeneratingActions.message(),
-            "Generating actions..."
-        );
-    }
-
-    #[test]
-    fn test_issue_loading_phase_default() {
-        let phase = IssueLoadingPhase::default();
-        assert_eq!(phase, IssueLoadingPhase::FetchingIssue);
-    }
+    // LoadingOperation tests moved to popup/state.rs with parametrization
 
     #[test]
     fn test_handle_key_action_select_popup_esc() {
@@ -3127,7 +3108,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
@@ -3160,7 +3141,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
@@ -3215,11 +3196,11 @@ mod tests {
     fn test_app_state_issue_loading_equality() {
         let state1 = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
         let state2 = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
         assert_eq!(state1, state2);
     }
@@ -3567,7 +3548,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         app.handle_session_event(SessionEvent::IssueFetched { issue_number: 42 });
@@ -3576,7 +3557,7 @@ mod tests {
             app.state,
             AppState::IssueLoading {
                 issue_number: 42,
-                phase: IssueLoadingPhase::GeneratingActions
+                phase: LoadingOperation::GeneratingActions { .. }
             }
         ));
     }
@@ -3586,7 +3567,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         // Different issue number should be ignored
@@ -3597,7 +3578,7 @@ mod tests {
             app.state,
             AppState::IssueLoading {
                 issue_number: 42,
-                phase: IssueLoadingPhase::FetchingIssue
+                phase: LoadingOperation::FetchingIssue { .. }
             }
         ));
     }
@@ -3622,7 +3603,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::GeneratingActions,
+            phase: LoadingOperation::GeneratingActions { issue_number: 42 },
         };
 
         let choices = vec![
@@ -3661,7 +3642,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::GeneratingActions,
+            phase: LoadingOperation::GeneratingActions { issue_number: 42 },
         };
 
         app.handle_session_event(SessionEvent::IssueActionsFetched {
@@ -3679,7 +3660,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::GeneratingActions,
+            phase: LoadingOperation::GeneratingActions { issue_number: 42 },
         };
 
         app.handle_session_event(SessionEvent::IssueActionsFetched {
@@ -3885,7 +3866,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -3898,7 +3879,7 @@ mod tests {
         let (mut app, _rx) = create_test_app();
         app.state = AppState::IssueLoading {
             issue_number: 42,
-            phase: IssueLoadingPhase::FetchingIssue,
+            phase: LoadingOperation::FetchingIssue { issue_number: 42 },
         };
 
         let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);

@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn workspace_popup_renders_with_spinner_when_loading() {
-        use super::super::state::WorktreeLoadingState;
+        use super::super::state::LoadingOperation;
 
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
@@ -451,7 +451,7 @@ mod tests {
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::Fetching;
+        state.loading = LoadingOperation::Fetching;
 
         popup.render(area, &mut buf, &mut state);
 
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn workspace_popup_renders_pulling_spinner() {
-        use super::super::state::WorktreeLoadingState;
+        use super::super::state::LoadingOperation;
 
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
@@ -470,7 +470,7 @@ mod tests {
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::Pulling {
+        state.loading = LoadingOperation::Pulling {
             path: PathBuf::from("/test"),
         };
 
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn workspace_popup_renders_deleting_spinner() {
-        use super::super::state::WorktreeLoadingState;
+        use super::super::state::LoadingOperation;
 
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
@@ -491,7 +491,7 @@ mod tests {
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
-        state.loading = WorktreeLoadingState::Deleting {
+        state.loading = LoadingOperation::Deleting {
             path: PathBuf::from("/test"),
         };
 

@@ -3,37 +3,7 @@
 //! State machine and snapshot types for TUI application.
 
 use crate::session::{SessionId, SessionStatus};
-
-/// Previous state for returning after error popup
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PreviousState {
-    /// Normal terminal view
-    #[default]
-    Normal,
-    /// Workspace popup
-    WorkspacePopup,
-}
-
-/// Phase of issue loading process
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueLoadingPhase {
-    /// Fetching issue details from GitHub
-    #[default]
-    FetchingIssue,
-    /// Generating action choices via claude -p
-    GeneratingActions,
-}
-
-impl IssueLoadingPhase {
-    /// Returns display message for this phase
-    #[must_use]
-    pub const fn message(&self) -> &'static str {
-        match self {
-            Self::FetchingIssue => "Fetching issue...",
-            Self::GeneratingActions => "Generating actions...",
-        }
-    }
-}
+use crate::tui::popup::LoadingOperation;
 
 /// Application state machine
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -49,8 +19,8 @@ pub enum AppState {
     ErrorPopup {
         /// Error message to display
         message: String,
-        /// State to return to after dismissing
-        previous: PreviousState,
+        /// True if error occurred from workspace popup
+        from_popup: bool,
     },
     /// Session terminated popup (Close/Keep choice)
     SessionTerminatedPopup {
@@ -64,7 +34,7 @@ pub enum AppState {
         /// Issue number being loaded
         issue_number: u32,
         /// Current loading phase
-        phase: IssueLoadingPhase,
+        phase: LoadingOperation,
     },
     /// Action selection popup for issue
     ActionSelectPopup {

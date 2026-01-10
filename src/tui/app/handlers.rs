@@ -9,9 +9,9 @@ use ratatui::widgets::ListState;
 use crate::error::SessionError;
 use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
-use crate::tui::popup::{ActionSelectPopupState, IssueItem, WorktreeItem, WorktreeLoadingState};
+use crate::tui::popup::{ActionSelectPopupState, IssueItem, LoadingOperation, WorktreeItem};
 
-use super::state::{AppState, IssueLoadingPhase, PreviousState, SessionSnapshot};
+use super::state::{AppState, SessionSnapshot};
 use super::tuiapp::TuiApp;
 
 /// Adjust list selection to valid bounds after item removal.
@@ -48,11 +48,11 @@ impl TuiApp {
 
     /// Transition to error popup state
     pub(super) fn show_error(&mut self, message: String) {
-        let previous = match self.state {
-            AppState::WorkspacePopup => PreviousState::WorkspacePopup,
-            _ => PreviousState::Normal,
+        let from_popup = matches!(self.state, AppState::WorkspacePopup);
+        self.state = AppState::ErrorPopup {
+            message,
+            from_popup,
         };
-        self.state = AppState::ErrorPopup { message, previous };
     }
 
     /// Create session with optional branch name
@@ -326,14 +326,14 @@ impl TuiApp {
                     .into_iter()
                     .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
                     .collect();
-                self.popup_state.loading = WorktreeLoadingState::Idle;
+                self.popup_state.loading = LoadingOperation::Idle;
                 if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none()
                 {
                     self.popup_state.worktree_list.select(Some(0));
                 }
             }
             SessionEvent::WorktreeDeleted { path, result } => {
-                self.popup_state.loading = WorktreeLoadingState::Idle;
+                self.popup_state.loading = LoadingOperation::Idle;
                 match result {
                     Ok(()) => {
                         // Remove deleted worktree from list locally
@@ -358,7 +358,7 @@ impl TuiApp {
                     }
                     Err(e) => self.show_error(e),
                 }
-                self.popup_state.loading = WorktreeLoadingState::Idle;
+                self.popup_state.loading = LoadingOperation::Idle;
             }
             SessionEvent::HookReceived { event } => {
                 // Increment notification count for attention events
@@ -402,7 +402,7 @@ impl TuiApp {
                 {
                     self.state = AppState::IssueLoading {
                         issue_number,
-                        phase: IssueLoadingPhase::GeneratingActions,
+                        phase: LoadingOperation::GeneratingActions { issue_number },
                     };
                 }
             }
