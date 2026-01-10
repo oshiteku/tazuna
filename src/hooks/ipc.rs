@@ -62,13 +62,6 @@ impl HooksServer {
         Self::new(&default_socket_path(), event_tx)
     }
 
-    /// Get socket path for environment variable
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn socket_path(&self) -> &Path {
-        &self.socket_path
-    }
-
     /// Run server loop (spawn as tokio task)
     pub async fn run(self) {
         loop {
@@ -225,25 +218,14 @@ mod tests {
     #[tokio::test]
     async fn server_with_default_path_creates_socket() {
         let (tx, _rx) = mpsc::channel(16);
+        let expected_path = default_socket_path();
         // This tests with_default_path and the default socket path creation
         let result = HooksServer::with_default_path(tx);
         // May succeed or fail depending on permissions, but tests the code path
         if let Ok(server) = result {
-            assert!(server.socket_path().exists());
+            assert!(expected_path.exists());
             drop(server);
         }
-    }
-
-    #[tokio::test]
-    async fn server_socket_path_accessor() {
-        let temp = tempfile::tempdir().expect("create tempdir");
-        let socket_path = temp.path().join("test.sock");
-        let (tx, _rx) = mpsc::channel(16);
-
-        let server = HooksServer::new(&socket_path, tx).expect("create server");
-        // Test socket_path() accessor
-        assert_eq!(server.socket_path(), socket_path);
-        drop(server);
     }
 
     #[tokio::test]

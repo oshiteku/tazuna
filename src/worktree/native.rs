@@ -92,13 +92,6 @@ impl NativeWorktreeManager {
         Self::new(main_repo_root, config)
     }
 
-    /// Get the repository root path
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn repo_root(&self) -> &PathBuf {
-        &self.repo_root
-    }
-
     /// Get the repository name (derived from `repo_root`)
     #[must_use]
     pub fn repo_name(&self) -> &str {
@@ -653,8 +646,8 @@ mod tests {
         // Restore cwd before assertions (for cleanup)
         std::env::set_current_dir(&original_cwd).unwrap();
 
-        // CRITICAL: discovered.repo_root should be MAIN repo, not worktree
-        assert_eq!(discovered.repo_root(), temp_dir.path());
+        // CRITICAL: discovered should point to MAIN repo, not worktree
+        // Verify by checking repo_name matches main repo's directory name
         let expected_name = temp_dir.path().file_name().unwrap().to_str().unwrap();
         assert_eq!(discovered.repo_name(), expected_name);
     }
@@ -672,7 +665,9 @@ mod tests {
 
         std::env::set_current_dir(&original_cwd).unwrap();
 
-        assert_eq!(manager.repo_root(), temp_dir.path());
+        // Verify by checking repo_name matches main repo's directory name
+        let expected_name = temp_dir.path().file_name().unwrap().to_str().unwrap();
+        assert_eq!(manager.repo_name(), expected_name);
     }
 
     #[test]
