@@ -1,0 +1,5 @@
+---
+source: src/tui/terminal.rs
+expression: "render_to_snapshot(view, 15, 1)"
+---
+[B]B[B]o[B]l[B]d Normal

@@ -43,6 +43,7 @@ uuid = { version = "1.19.0", features = ["v4"] }
 vt100 = "0.15"
 
 [dev-dependencies]
+insta = "1.41"
 serial_test = "3"
 tempfile = "3.24.0"
 tokio-test = "0.4.5"

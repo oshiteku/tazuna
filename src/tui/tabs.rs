@@ -243,4 +243,49 @@ mod tests {
         assert_eq!(StatusIndicator::Running.symbol(), "●");
         assert_eq!(StatusIndicator::Terminated.symbol(), "×");
     }
+
+    mod snapshots {
+        use super::*;
+        use crate::tui::test_utils::render_to_snapshot;
+        use insta::assert_snapshot;
+
+        #[test]
+        fn single_tab_running() {
+            let tabs = vec![TabItem::new("session-1", StatusIndicator::Running)];
+            let tab_bar = TabBar::new(&tabs, 0);
+            assert_snapshot!(render_to_snapshot(tab_bar, 30, 1));
+        }
+
+        #[test]
+        fn multi_tab_active_highlight() {
+            let tabs = vec![
+                TabItem::new("tab-a", StatusIndicator::Running),
+                TabItem::new("tab-b", StatusIndicator::Running),
+            ];
+            let tab_bar = TabBar::new(&tabs, 1); // tab-b active
+            assert_snapshot!(render_to_snapshot(tab_bar, 40, 1));
+        }
+
+        #[test]
+        fn mixed_status_indicators() {
+            let tabs = vec![
+                TabItem::new("running", StatusIndicator::Running),
+                TabItem::new("starting", StatusIndicator::Starting),
+                TabItem::new("terminated", StatusIndicator::Terminated),
+            ];
+            let tab_bar = TabBar::new(&tabs, 0);
+            assert_snapshot!(render_to_snapshot(tab_bar, 60, 1));
+        }
+
+        #[test]
+        fn truncation_at_boundary() {
+            let tabs = vec![
+                TabItem::new("very-long-session-name", StatusIndicator::Running),
+                TabItem::new("another-session", StatusIndicator::Starting),
+            ];
+            let tab_bar = TabBar::new(&tabs, 0);
+            // Width too small to fit second tab
+            assert_snapshot!(render_to_snapshot(tab_bar, 30, 1));
+        }
+    }
 }

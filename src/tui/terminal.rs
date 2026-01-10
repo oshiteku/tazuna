@@ -299,4 +299,51 @@ mod tests {
         // Should not panic, just render from start
         view.render(area, &mut buf);
     }
+
+    mod snapshots {
+        use super::*;
+        use crate::tui::test_utils::render_to_snapshot;
+        use insta::assert_snapshot;
+
+        #[test]
+        fn empty_screen() {
+            // Parser size matches render area for visible content
+            let parser = vt100::Parser::new(3, 20, 0);
+            let view = TerminalView::new(&parser);
+            assert_snapshot!(render_to_snapshot(view, 20, 3));
+        }
+
+        #[test]
+        fn plain_text() {
+            let mut parser = vt100::Parser::new(3, 20, 0);
+            parser.process(b"Hello, World!");
+            let view = TerminalView::new(&parser);
+            assert_snapshot!(render_to_snapshot(view, 20, 3));
+        }
+
+        #[test]
+        fn ansi_colored_text() {
+            let mut parser = vt100::Parser::new(1, 15, 0);
+            // Red "ERROR" + Reset + Green " OK"
+            parser.process(b"\x1b[31mERROR\x1b[0m \x1b[32mOK\x1b[0m");
+            let view = TerminalView::new(&parser);
+            assert_snapshot!(render_to_snapshot(view, 15, 1));
+        }
+
+        #[test]
+        fn ansi_bold_text() {
+            let mut parser = vt100::Parser::new(1, 15, 0);
+            parser.process(b"\x1b[1mBold\x1b[0m Normal");
+            let view = TerminalView::new(&parser);
+            assert_snapshot!(render_to_snapshot(view, 15, 1));
+        }
+
+        #[test]
+        fn multi_line_content() {
+            let mut parser = vt100::Parser::new(5, 10, 0);
+            parser.process(b"Line 1\nLine 2\nLine 3");
+            let view = TerminalView::new(&parser);
+            assert_snapshot!(render_to_snapshot(view, 10, 5));
+        }
+    }
 }

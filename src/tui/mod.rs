@@ -8,4 +8,7 @@ pub mod status_bar;
 pub mod tabs;
 pub mod terminal;
 
+#[cfg(test)]
+pub mod test_utils;
+
 pub use app::{AppAction, AppState, TuiApp};

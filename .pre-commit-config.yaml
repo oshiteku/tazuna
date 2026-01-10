@@ -1,5 +1,9 @@
 fail_fast: true
 default_install_hook_types: [pre-commit]
+exclude: |
+  (?x)^(
+    .*/(snapshots)/.*|
+  )$
 
 repos:
   - repo: builtin

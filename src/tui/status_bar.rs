@@ -181,4 +181,45 @@ mod tests {
         // Should not panic
         status.render(area, &mut buf);
     }
+
+    mod snapshots {
+        use super::*;
+        use crate::tui::test_utils::render_to_snapshot;
+        use insta::assert_snapshot;
+
+        #[test]
+        fn minimal_count_only() {
+            let status = StatusBar::new(3, 10);
+            assert_snapshot!(render_to_snapshot(status, 30, 1));
+        }
+
+        #[test]
+        fn with_active_session() {
+            let status = StatusBar::new(2, 10).active_session("feature-auth");
+            assert_snapshot!(render_to_snapshot(status, 50, 1));
+        }
+
+        #[test]
+        fn with_active_branch() {
+            let status = StatusBar::new(2, 10)
+                .active_session("my-session")
+                .active_branch("main");
+            assert_snapshot!(render_to_snapshot(status, 60, 1));
+        }
+
+        #[test]
+        fn with_notifications() {
+            let status = StatusBar::new(1, 10).notifications(5);
+            assert_snapshot!(render_to_snapshot(status, 50, 1));
+        }
+
+        #[test]
+        fn full_combination() {
+            let status = StatusBar::new(5, 10)
+                .active_session("dev-session")
+                .active_branch("feature/login")
+                .notifications(3);
+            assert_snapshot!(render_to_snapshot(status, 80, 1));
+        }
+    }
 }

@@ -1,0 +1,5 @@
+---
+source: src/tui/terminal.rs
+expression: "render_to_snapshot(view, 15, 1)"
+---
+[i1]E[i1]R[i1]R[i1]O[i1]R [i2]O[i2]K
