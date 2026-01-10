@@ -123,7 +123,9 @@ pub async fn generate_choices(issue: &GitHubIssue) -> Result<Vec<ActionChoice>, 
     Ok(response.structured_output.choices)
 }
 
-fn build_prompt(issue: &GitHubIssue) -> String {
+/// Build prompt for claude -p from issue
+#[must_use]
+pub fn build_prompt(issue: &GitHubIssue) -> String {
     let labels = issue.label_names().join(", ");
     format!(
         r#"GitHub Issue #{}: {}
@@ -216,5 +218,51 @@ mod tests {
 
         let response: ClaudeResponse = serde_json::from_str(json).unwrap();
         assert_eq!(response.structured_output.choices.len(), 2);
+    }
+
+    #[test]
+    fn build_prompt_with_labels() {
+        use super::super::GitHubLabel;
+
+        let issue = GitHubIssue {
+            number: 42,
+            title: "Test Issue".to_string(),
+            body: "Test body".to_string(),
+            labels: vec![
+                GitHubLabel {
+                    name: "bug".to_string(),
+                },
+                GitHubLabel {
+                    name: "enhancement".to_string(),
+                },
+            ],
+            state: super::super::IssueState::Open,
+        };
+
+        let prompt = build_prompt(&issue);
+        assert!(prompt.contains("bug, enhancement"));
+        assert!(prompt.contains("#42"));
+    }
+
+    #[test]
+    fn action_type_all_variants_deserialize() {
+        #[derive(serde::Deserialize)]
+        struct Wrapper {
+            action: ActionType,
+        }
+
+        let variants = [
+            ("implement", ActionType::Implement),
+            ("survey", ActionType::Survey),
+            ("bugfix", ActionType::Bugfix),
+            ("refactor", ActionType::Refactor),
+            ("docs", ActionType::Docs),
+        ];
+
+        for (json_value, expected) in variants {
+            let json = format!(r#"{{"action": "{json_value}"}}"#);
+            let wrapper: Wrapper = serde_json::from_str(&json).unwrap();
+            assert_eq!(wrapper.action, expected);
+        }
     }
 }

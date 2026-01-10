@@ -224,4 +224,52 @@ mod tests {
         let state = IssueState::default();
         assert_eq!(state, IssueState::Open);
     }
+
+    #[test]
+    fn issue_state_closed_deserialize() {
+        let json = r#"{
+            "number": 1,
+            "title": "Closed Issue",
+            "state": "CLOSED"
+        }"#;
+
+        let issue: GitHubIssue = serde_json::from_str(json).unwrap();
+        assert_eq!(issue.state, IssueState::Closed);
+    }
+
+    #[test]
+    fn github_issue_missing_body() {
+        // body field is optional with default
+        let json = r#"{
+            "number": 1,
+            "title": "Test"
+        }"#;
+
+        let issue: GitHubIssue = serde_json::from_str(json).unwrap();
+        assert_eq!(issue.body, "");
+    }
+
+    #[test]
+    fn github_issue_missing_labels() {
+        // labels field is optional with default
+        let json = r#"{
+            "number": 1,
+            "title": "Test"
+        }"#;
+
+        let issue: GitHubIssue = serde_json::from_str(json).unwrap();
+        assert!(issue.labels.is_empty());
+    }
+
+    #[test]
+    fn github_issue_missing_state() {
+        // state field is optional with default
+        let json = r#"{
+            "number": 1,
+            "title": "Test"
+        }"#;
+
+        let issue: GitHubIssue = serde_json::from_str(json).unwrap();
+        assert_eq!(issue.state, IssueState::Open);
+    }
 }

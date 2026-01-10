@@ -2141,6 +2141,130 @@ mod tests {
         assert!(output.contains("test-branch"));
     }
 
+    // === Additional Coverage Tests ===
+
+    #[test]
+    fn worktree_loading_state_fetching_issues_eq() {
+        assert_eq!(
+            WorktreeLoadingState::FetchingIssues,
+            WorktreeLoadingState::FetchingIssues
+        );
+    }
+
+    #[test]
+    fn worktree_loading_state_generating_actions_eq() {
+        assert_eq!(
+            WorktreeLoadingState::GeneratingActions { issue_number: 42 },
+            WorktreeLoadingState::GeneratingActions { issue_number: 42 }
+        );
+    }
+
+    #[test]
+    fn workspace_popup_state_is_loading_fetching_issues() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::FetchingIssues;
+        assert!(state.is_loading());
+    }
+
+    #[test]
+    fn workspace_popup_state_is_loading_generating_actions() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
+        assert!(state.is_loading());
+    }
+
+    #[test]
+    fn workspace_popup_state_loading_message_fetching_issues() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::FetchingIssues;
+        assert_eq!(state.loading_message(), "Loading issues...");
+    }
+
+    #[test]
+    fn workspace_popup_state_loading_message_generating_actions() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
+        assert_eq!(state.loading_message(), "Generating actions...");
+    }
+
+    #[test]
+    fn action_select_popup_state_select_next_no_initial_selection() {
+        let mut state = ActionSelectPopupState::new();
+        // Clear the initial selection
+        state.list_state = ListState::default();
+        assert_eq!(state.selected(), None);
+
+        state.select_next(3);
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn action_select_popup_state_select_prev_no_initial_selection() {
+        let mut state = ActionSelectPopupState::new();
+        // Clear the initial selection
+        state.list_state = ListState::default();
+        assert_eq!(state.selected(), None);
+
+        state.select_prev(3);
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn workspace_popup_renders_with_issues() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![
+            IssueItem::new(1, "First issue", "bug"),
+            IssueItem::new(2, "Second issue", "enhancement"),
+        ];
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("#1"));
+        assert!(output.contains("First issue"));
+        assert!(output.contains("[bug]"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_issues_without_labels() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![IssueItem::new(42, "No labels issue", "")];
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("#42"));
+        assert!(output.contains("No labels issue"));
+    }
+
+    #[test]
+    fn issue_item_new() {
+        let item = IssueItem::new(42, "Test issue", "bug, feature");
+        assert_eq!(item.number, 42);
+        assert_eq!(item.title, "Test issue");
+        assert_eq!(item.labels, "bug, feature");
+    }
+
+    #[test]
+    fn issue_item_new_empty_labels() {
+        let item = IssueItem::new(1, "Simple", "");
+        assert_eq!(item.number, 1);
+        assert_eq!(item.title, "Simple");
+        assert!(item.labels.is_empty());
+    }
+
     mod snapshots {
         use super::*;
         use crate::tui::test_utils::render_to_snapshot;

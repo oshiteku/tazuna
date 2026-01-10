@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 use jinba::session::{SessionEvent, SessionId};
 use jinba::tui::TuiApp;
 use jinba::{
-    Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativePty, NativeWorktreeManager,
-    SessionManager, current_socket_path,
+    Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativeGitHubClient, NativePty,
+    NativeWorktreeManager, SessionManager, current_socket_path,
 };
 
 /// Guard to ensure terminal cleanup on drop
@@ -131,6 +131,7 @@ async fn run_tui() -> Result<()> {
         config.worktree.auto_cleanup,
         config.worktree.pull_strategy,
         event_tx,
+        NativeGitHubClient,
     );
     manager.set_socket_path(socket_path);
     tokio::spawn(manager.run(cmd_rx));

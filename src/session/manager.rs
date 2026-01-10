@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::config::PullStrategy;
 use crate::error::SessionError;
+use crate::github::GitHubClient;
 use crate::session::osc::OscParser;
 use crate::session::pty::{PtyChild, PtyConfig, PtyHandle};
 use crate::session::{Session, SessionId, SessionStatus};
@@ -259,7 +260,11 @@ struct SessionState<W> {
 }
 
 /// Central session orchestrator
-pub struct SessionManager<P: PtyHandle, W: WorktreeManager> {
+pub struct SessionManager<
+    P: PtyHandle,
+    W: WorktreeManager,
+    G: GitHubClient = crate::github::NativeGitHubClient,
+> {
     sessions: HashMap<SessionId, SessionState<P::Writer>>,
     max_sessions: usize,
     pty: Arc<P>,
@@ -269,9 +274,13 @@ pub struct SessionManager<P: PtyHandle, W: WorktreeManager> {
     event_tx: mpsc::Sender<SessionEvent>,
     /// Socket path for hooks IPC (None = hooks disabled)
     socket_path: Option<PathBuf>,
+    /// GitHub client for issue operations
+    github_client: Arc<G>,
 }
 
-impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> {
+impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'static>
+    SessionManager<P, W, G>
+{
     /// Create new session manager
     #[must_use]
     pub fn new(
@@ -281,6 +290,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
         auto_cleanup: bool,
         pull_strategy: PullStrategy,
         event_tx: mpsc::Sender<SessionEvent>,
+        github_client: G,
     ) -> Self {
         Self {
             sessions: HashMap::new(),
@@ -291,6 +301,7 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
             pull_strategy,
             event_tx,
             socket_path: None,
+            github_client: Arc::new(github_client),
         }
     }
 
@@ -414,19 +425,19 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
 
     fn handle_fetch_issues_async(&self) {
         let event_tx = self.event_tx.clone();
+        let client = self.github_client.clone();
         tokio::spawn(async move {
-            let result = crate::github::fetch_issue_list()
-                .await
-                .map_err(|e| e.to_string());
+            let result = client.fetch_issues().await.map_err(|e| e.to_string());
             let _ = event_tx.send(SessionEvent::IssuesFetched { result }).await;
         });
     }
 
     fn handle_generate_issue_actions(&self, issue_number: u32) {
         let event_tx = self.event_tx.clone();
+        let client = self.github_client.clone();
         tokio::spawn(async move {
             // Phase 1: Fetch issue
-            let issue = match crate::github::fetch_issue(issue_number).await {
+            let issue = match client.fetch_issue(issue_number).await {
                 Ok(issue) => issue,
                 Err(e) => {
                     let _ = event_tx
@@ -445,7 +456,8 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
                 .await;
 
             // Phase 2: Generate action choices
-            let result = crate::github::generate_choices(&issue)
+            let result = client
+                .generate_choices(&issue)
                 .await
                 .map_err(|e| e.to_string());
 
@@ -992,13 +1004,22 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static> SessionManager<P, W> 
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::github::mock::MockGitHubClient;
     use crate::session::pty::mock::MockPty;
     use crate::worktree::mock::MockWorktreeManager;
 
-    type TestManager = SessionManager<MockPty, MockWorktreeManager>;
+    type TestManager = SessionManager<MockPty, MockWorktreeManager, MockGitHubClient>;
 
     fn create_test_manager(pty: MockPty, event_tx: mpsc::Sender<SessionEvent>) -> TestManager {
-        SessionManager::new(10, pty, None, false, PullStrategy::default(), event_tx)
+        SessionManager::new(
+            10,
+            pty,
+            None,
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        )
     }
 
     fn create_test_manager_with_limit(
@@ -1006,7 +1027,15 @@ mod tests {
         pty: MockPty,
         event_tx: mpsc::Sender<SessionEvent>,
     ) -> TestManager {
-        SessionManager::new(max, pty, None, false, PullStrategy::default(), event_tx)
+        SessionManager::new(
+            max,
+            pty,
+            None,
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        )
     }
 
     fn create_test_manager_with_worktree(
@@ -1021,6 +1050,7 @@ mod tests {
             false,
             PullStrategy::default(),
             event_tx,
+            MockGitHubClient::new(),
         )
     }
 
@@ -1482,8 +1512,15 @@ mod tests {
 
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager =
-            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
+        let manager = SessionManager::new(
+            10,
+            pty,
+            Some(wt),
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        );
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1518,8 +1555,15 @@ mod tests {
 
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager =
-            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
+        let manager = SessionManager::new(
+            10,
+            pty,
+            Some(wt),
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        );
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1571,8 +1615,15 @@ mod tests {
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         // Limit to 1 session
-        let manager =
-            SessionManager::new(1, pty, Some(wt), false, PullStrategy::default(), event_tx);
+        let manager = SessionManager::new(
+            1,
+            pty,
+            Some(wt),
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        );
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -1820,6 +1871,7 @@ mod tests {
             true, // auto_cleanup = true
             PullStrategy::default(),
             event_tx,
+            MockGitHubClient::new(),
         );
 
         tokio::spawn(manager.run(cmd_rx));
@@ -2147,8 +2199,15 @@ mod tests {
 
         let pty = MockPty::new();
         let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
-        let manager =
-            SessionManager::new(10, pty, Some(wt), false, PullStrategy::default(), event_tx);
+        let manager = SessionManager::new(
+            10,
+            pty,
+            Some(wt),
+            false,
+            PullStrategy::default(),
+            event_tx,
+            MockGitHubClient::new(),
+        );
 
         tokio::spawn(manager.run(cmd_rx));
 
@@ -2183,5 +2242,549 @@ mod tests {
         assert!(result.is_ok());
         let worktree_path = result.unwrap();
         assert!(worktree_path.is_some());
+    }
+
+    #[tokio::test]
+    async fn create_with_auto_input_success() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create session with auto-input
+        let auto_input = vec![
+            AutoInputStep {
+                data: b"/plan\n".to_vec(),
+                delay_ms: 100,
+            },
+            AutoInputStep {
+                data: b"test prompt\n".to_vec(),
+                delay_ms: 50,
+            },
+        ];
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CreateWithAutoInput {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: None,
+                rows: 24,
+                cols: 80,
+                auto_input: auto_input.clone(),
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+        let id = result.unwrap();
+
+        // Check for created event with auto_input
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::Created {
+                    id: event_id,
+                    auto_input: event_auto_input,
+                    ..
+                } = event
+                    && event_id == id
+                {
+                    return Some(event_auto_input);
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(steps)) if steps.len() == 2));
+    }
+
+    #[tokio::test]
+    async fn create_with_auto_input_exceeds_limit() {
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let manager = create_test_manager_with_limit(1, pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Create first session (should succeed)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::Create {
+                cmd: "test1".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: None,
+                rows: 24,
+                cols: 80,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+        assert!(response_rx.await.expect("response failed").is_ok());
+
+        // Create second session with auto-input (should fail due to limit)
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CreateWithAutoInput {
+                cmd: "test2".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: None,
+                rows: 24,
+                cols: 80,
+                auto_input: vec![AutoInputStep {
+                    data: b"test\n".to_vec(),
+                    delay_ms: 0,
+                }],
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(matches!(result, Err(SessionError::LimitReached { max: 1 })));
+    }
+
+    #[tokio::test]
+    async fn create_with_auto_input_with_worktree() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        let auto_input = vec![AutoInputStep {
+            data: b"hello\n".to_vec(),
+            delay_ms: 0,
+        }];
+
+        let (response_tx, response_rx) = oneshot::channel();
+        cmd_tx
+            .send(SessionCommand::CreateWithAutoInput {
+                cmd: "test".to_string(),
+                args: vec![],
+                cwd: None,
+                branch_name: Some("feature/test".to_string()),
+                rows: 24,
+                cols: 80,
+                auto_input,
+                response_tx,
+            })
+            .await
+            .expect("send failed");
+
+        let result = response_rx.await.expect("response failed");
+        assert!(result.is_ok());
+
+        // Check for created event with branch
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::Created { branch, .. } = event {
+                    return branch;
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(_))));
+    }
+
+    // ============================================
+    // GitHub Integration Tests
+    // ============================================
+
+    fn create_test_manager_with_github(
+        pty: MockPty,
+        github_client: MockGitHubClient,
+        event_tx: mpsc::Sender<SessionEvent>,
+    ) -> SessionManager<MockPty, MockWorktreeManager, MockGitHubClient> {
+        SessionManager::new(
+            10,
+            pty,
+            None,
+            false,
+            PullStrategy::default(),
+            event_tx,
+            github_client,
+        )
+    }
+
+    #[tokio::test]
+    async fn fetch_issues_async_sends_event() {
+        use crate::github::{GitHubIssue, IssueState};
+
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let github_client = MockGitHubClient::new().with_issues(vec![GitHubIssue {
+            number: 42,
+            title: "Test Issue".to_string(),
+            body: "Test body".to_string(),
+            labels: vec![],
+            state: IssueState::Open,
+        }]);
+
+        let manager = create_test_manager_with_github(pty, github_client, event_tx);
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Send fetch issues command
+        cmd_tx
+            .send(SessionCommand::FetchIssuesAsync)
+            .await
+            .expect("send failed");
+
+        // Wait for IssuesFetched event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::IssuesFetched { result } = event {
+                    return Some(result);
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(Ok(issues))) if issues.len() == 1));
+    }
+
+    #[tokio::test]
+    async fn fetch_issues_async_sends_error_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let github_client = MockGitHubClient::new().with_error("simulated error");
+
+        let manager = create_test_manager_with_github(pty, github_client, event_tx);
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::FetchIssuesAsync)
+            .await
+            .expect("send failed");
+
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::IssuesFetched { result } = event {
+                    return Some(result);
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(Err(_)))));
+    }
+
+    #[tokio::test]
+    async fn generate_issue_actions_success() {
+        use crate::github::{ActionChoice, ActionType, GitHubIssue, IssueState};
+
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let github_client = MockGitHubClient::new()
+            .with_issues(vec![GitHubIssue {
+                number: 42,
+                title: "Test Issue".to_string(),
+                body: "Test body".to_string(),
+                labels: vec![],
+                state: IssueState::Open,
+            }])
+            .with_choices(vec![ActionChoice {
+                branch: "feat/test".to_string(),
+                action: ActionType::Implement,
+                prompt: "Implement #42".to_string(),
+            }]);
+
+        let manager = create_test_manager_with_github(pty, github_client, event_tx);
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::GenerateIssueActions { issue_number: 42 })
+            .await
+            .expect("send failed");
+
+        // Collect events
+        let mut issue_fetched = false;
+        let mut actions_result = None;
+
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                match event {
+                    SessionEvent::IssueFetched { issue_number } => {
+                        assert_eq!(issue_number, 42);
+                        issue_fetched = true;
+                    }
+                    SessionEvent::IssueActionsFetched {
+                        issue_number,
+                        result,
+                    } => {
+                        assert_eq!(issue_number, 42);
+                        actions_result = Some(result);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+
+        assert!(timeout.is_ok());
+        assert!(issue_fetched);
+        assert!(matches!(actions_result, Some(Ok(choices)) if choices.len() == 1));
+    }
+
+    #[tokio::test]
+    async fn generate_issue_actions_issue_not_found() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        // No issues configured - fetch_issue will return error
+        let github_client = MockGitHubClient::new();
+
+        let manager = create_test_manager_with_github(pty, github_client, event_tx);
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::GenerateIssueActions { issue_number: 999 })
+            .await
+            .expect("send failed");
+
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::IssueActionsFetched {
+                    issue_number,
+                    result,
+                } = event
+                {
+                    return Some((issue_number, result));
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some((999, Err(_))))));
+    }
+
+    // ============================================
+    // Async Worktree Operation Tests
+    // ============================================
+
+    #[tokio::test]
+    async fn refresh_worktrees_async_sends_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        // Pre-create worktrees
+        wt.create_worktree(Some("branch1"))
+            .expect("create worktree");
+        wt.create_worktree(Some("branch2"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Send refresh command
+        cmd_tx
+            .send(SessionCommand::RefreshWorktreesAsync)
+            .await
+            .expect("send failed");
+
+        // Wait for WorktreesRefreshed event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreesRefreshed { worktrees } = event {
+                    return Some(worktrees);
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(worktrees)) if worktrees.len() == 2));
+    }
+
+    #[tokio::test]
+    async fn refresh_worktrees_async_no_manager() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        // No worktree manager
+        let manager = create_test_manager(pty, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::RefreshWorktreesAsync)
+            .await
+            .expect("send failed");
+
+        // Should receive empty worktrees
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreesRefreshed { worktrees } = event {
+                    return Some(worktrees);
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some(worktrees)) if worktrees.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn delete_worktree_async_sends_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let (worktree_path, _branch) = wt
+            .create_worktree(Some("test-branch"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::DeleteWorktreeAsync {
+                path: worktree_path.clone(),
+            })
+            .await
+            .expect("send failed");
+
+        // Wait for WorktreeDeleted event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreeDeleted { path, result } = event {
+                    return Some((path, result));
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some((path, Ok(())))) if path == worktree_path));
+    }
+
+    #[tokio::test]
+    async fn delete_worktree_async_error() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Delete non-existent worktree
+        cmd_tx
+            .send(SessionCommand::DeleteWorktreeAsync {
+                path: PathBuf::from("/nonexistent/path"),
+            })
+            .await
+            .expect("send failed");
+
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreeDeleted { path, result } = event {
+                    return Some((path, result));
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some((_, Err(_))))));
+    }
+
+    #[tokio::test]
+    async fn pull_worktree_async_sends_event() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let (worktree_path, _branch) = wt
+            .create_worktree(Some("test-branch"))
+            .expect("create worktree");
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        cmd_tx
+            .send(SessionCommand::PullWorktreeAsync {
+                path: worktree_path.clone(),
+            })
+            .await
+            .expect("send failed");
+
+        // Wait for WorktreePulled event
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreePulled { path, result } = event {
+                    return Some((path, result));
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some((path, Ok(_)))) if path == worktree_path));
+    }
+
+    #[tokio::test]
+    async fn pull_worktree_async_error() {
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+
+        let pty = MockPty::new();
+        let wt = MockWorktreeManager::new(PathBuf::from("/repo"), true);
+        let manager = create_test_manager_with_worktree(pty, wt, event_tx);
+
+        tokio::spawn(manager.run(cmd_rx));
+
+        // Pull non-existent worktree
+        cmd_tx
+            .send(SessionCommand::PullWorktreeAsync {
+                path: PathBuf::from("/nonexistent/path"),
+            })
+            .await
+            .expect("send failed");
+
+        let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if let SessionEvent::WorktreePulled { path, result } = event {
+                    return Some((path, result));
+                }
+            }
+            None
+        })
+        .await;
+
+        assert!(matches!(timeout, Ok(Some((_, Err(_))))));
     }
 }

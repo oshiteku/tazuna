@@ -4333,4 +4333,1247 @@ mod tests {
         let received_args = handle.await.unwrap();
         assert_eq!(received_args, args);
     }
+
+    // === Phase 7: GitHub Issue Integration tests (PR #94) ===
+
+    #[test]
+    fn test_issue_loading_phase_messages() {
+        assert_eq!(
+            IssueLoadingPhase::FetchingIssue.message(),
+            "Fetching issue..."
+        );
+        assert_eq!(
+            IssueLoadingPhase::GeneratingActions.message(),
+            "Generating actions..."
+        );
+    }
+
+    #[test]
+    fn test_issue_loading_phase_default() {
+        let phase = IssueLoadingPhase::default();
+        assert_eq!(phase, IssueLoadingPhase::FetchingIssue);
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_esc() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_ctrl_g() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_navigation() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        // Up arrow
+        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
+
+        // Down arrow
+        let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
+
+        // k
+        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
+
+        // j
+        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
+
+        // Ctrl+p
+        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectPrev));
+
+        // Ctrl+n
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(app.handle_key(key), Some(AppAction::SelectNext));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_enter_with_selection() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/test".to_string(),
+                action: ActionType::Implement,
+                prompt: "Test #42".to_string(),
+            },
+            ActionChoice {
+                branch: "survey/test".to_string(),
+                action: ActionType::Survey,
+                prompt: "Survey #42".to_string(),
+            },
+        ];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+        app.action_select_state.list_state.select(Some(0));
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectActionChoice { index: 0 }));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_enter_no_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+        // No selection
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_y() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::ConfirmDangerousPermissions));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_n() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_esc() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_toggle() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_ctrl_m_yes() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        // Ctrl+m confirms when Yes is selected
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::ConfirmDangerousPermissions));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_ctrl_m_no() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        // Ctrl+m cancels when No is selected
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_issue_loading_ctrl_g() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_toggle_permissions_choice() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        app.dispatch(AppAction::TogglePermissionsChoice)
+            .await
+            .unwrap();
+
+        if let AppState::ConfirmPermissions { selected_yes, .. } = app.state {
+            assert!(selected_yes);
+        } else {
+            panic!("Expected ConfirmPermissions state");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_cancel_issue_flow_from_issue_loading() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_cancel_issue_flow_from_action_select() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_cancel_issue_flow_from_confirm_permissions() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        app.dispatch(AppAction::CancelIssueFlow).await.unwrap();
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_select_issue() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::SelectIssue { number: 42 })
+            .await
+            .unwrap();
+
+        // Should transition to IssueLoading
+        assert!(matches!(
+            app.state,
+            AppState::IssueLoading {
+                issue_number: 42,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_app_state_issue_loading_equality() {
+        let state1 = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+        let state2 = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+        assert_eq!(state1, state2);
+    }
+
+    #[test]
+    fn test_app_state_action_select_popup_equality() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let choices = vec![ActionChoice {
+            branch: "feat/test".to_string(),
+            action: ActionType::Implement,
+            prompt: "Test".to_string(),
+        }];
+
+        let state1 = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: choices.clone(),
+        };
+        let state2 = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+        assert_eq!(state1, state2);
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_select_action_choice() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/issue-42".to_string(),
+                action: ActionType::Implement,
+                prompt: "Implement #42".to_string(),
+            },
+            ActionChoice {
+                branch: "survey/issue-42".to_string(),
+                action: ActionType::Survey,
+                prompt: "Survey #42".to_string(),
+            },
+        ];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+
+        app.dispatch(AppAction::SelectActionChoice { index: 0 })
+            .await
+            .unwrap();
+
+        // Should transition to ConfirmPermissions with first choice
+        if let AppState::ConfirmPermissions {
+            branch,
+            prompt,
+            selected_yes,
+        } = &app.state
+        {
+            assert_eq!(branch, "feat/issue-42");
+            assert_eq!(prompt, "Implement #42");
+            assert!(!selected_yes);
+        } else {
+            panic!("Expected ConfirmPermissions state");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_select_action_choice_out_of_bounds() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![ActionChoice {
+            branch: "feat/test".to_string(),
+            action: ActionType::Implement,
+            prompt: "Test".to_string(),
+        }];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+
+        // Out of bounds index should not crash
+        app.dispatch(AppAction::SelectActionChoice { index: 10 })
+            .await
+            .unwrap();
+
+        // State should remain unchanged
+        assert!(matches!(app.state, AppState::ActionSelectPopup { .. }));
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_confirm_dangerous_permissions() {
+        let (mut app, mut rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/issue-42".to_string(),
+            prompt: "Implement #42".to_string(),
+            selected_yes: true,
+        };
+
+        // Spawn handler for CreateWithAutoInput command
+        let handle = tokio::spawn(async move {
+            if let Some(SessionCommand::CreateWithAutoInput {
+                branch_name,
+                auto_input,
+                response_tx,
+                ..
+            }) = rx.recv().await
+            {
+                assert_eq!(branch_name, Some("feat/issue-42".to_string()));
+                assert!(!auto_input.is_empty());
+                let _ = response_tx.send(Ok(SessionId::new_v4()));
+            }
+        });
+
+        app.dispatch(AppAction::ConfirmDangerousPermissions)
+            .await
+            .unwrap();
+
+        // State should transition to Normal
+        assert_eq!(app.state, AppState::Normal);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_action_select_navigation() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/1".to_string(),
+                action: ActionType::Implement,
+                prompt: "1".to_string(),
+            },
+            ActionChoice {
+                branch: "feat/2".to_string(),
+                action: ActionType::Implement,
+                prompt: "2".to_string(),
+            },
+            ActionChoice {
+                branch: "feat/3".to_string(),
+                action: ActionType::Implement,
+                prompt: "3".to_string(),
+            },
+        ];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+        app.action_select_state.list_state.select(Some(0));
+
+        // SelectNext
+        app.dispatch(AppAction::SelectNext).await.unwrap();
+        assert_eq!(app.action_select_state.selected(), Some(1));
+
+        // SelectPrev
+        app.dispatch(AppAction::SelectPrev).await.unwrap();
+        assert_eq!(app.action_select_state.selected(), Some(0));
+    }
+
+    // === Phase 7: Additional Issue Section Tests (Coverage Improvement) ===
+
+    /// Helper: create app with pre-populated issues
+    #[allow(clippy::cast_possible_truncation)]
+    fn create_test_app_with_issues(count: usize) -> (TuiApp, mpsc::Receiver<SessionCommand>) {
+        let (mut app, rx) = create_test_app();
+        for i in 0..count {
+            app.issues.push(IssueItem::new(
+                (i + 1) as u32,
+                format!("Issue {}", i + 1),
+                "",
+            ));
+        }
+        if !app.issues.is_empty() {
+            app.popup_state.issue_list.select(Some(0));
+        }
+        (app, rx)
+    }
+
+    #[test]
+    fn test_handle_key_issue_section_down() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+
+        let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectNext));
+    }
+
+    #[test]
+    fn test_handle_key_issue_section_up() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(2));
+
+        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectPrev));
+    }
+
+    #[test]
+    fn test_handle_key_issue_section_enter_with_selection() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(1));
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectIssue { number: 2 }));
+    }
+
+    #[test]
+    fn test_handle_key_issue_section_enter_no_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+        // No issues, no selection
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_issue_section_unhandled() {
+        let (mut app, _rx) = create_test_app_with_issues(1);
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_select_next_issues_section() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        app.select_next();
+        assert_eq!(app.popup_state.issue_list.selected(), Some(1));
+
+        app.select_next();
+        assert_eq!(app.popup_state.issue_list.selected(), Some(2));
+
+        // Wrap around
+        app.select_next();
+        assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_select_prev_issues_section() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        // Wrap around backward
+        app.select_prev();
+        assert_eq!(app.popup_state.issue_list.selected(), Some(2));
+
+        app.select_prev();
+        assert_eq!(app.popup_state.issue_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_select_next_empty_issues() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::Issues;
+        // No issues
+        app.select_next();
+        assert_eq!(app.popup_state.issue_list.selected(), None);
+    }
+
+    #[test]
+    fn test_select_prev_empty_issues() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::Issues;
+        // No issues
+        app.select_prev();
+        assert_eq!(app.popup_state.issue_list.selected(), None);
+    }
+
+    // === IssuesFetched Event Tests ===
+
+    #[test]
+    fn test_issues_fetched_success() {
+        use crate::github::{GitHubIssue, IssueState};
+
+        let (mut app, _rx) = create_test_app();
+        let issues = vec![
+            GitHubIssue {
+                number: 1,
+                title: "First issue".to_string(),
+                body: String::new(),
+                labels: vec![],
+                state: IssueState::Open,
+            },
+            GitHubIssue {
+                number: 2,
+                title: "Second issue".to_string(),
+                body: "Body".to_string(),
+                labels: vec![],
+                state: IssueState::Open,
+            },
+        ];
+
+        app.handle_session_event(SessionEvent::IssuesFetched { result: Ok(issues) });
+
+        assert_eq!(app.issues.len(), 2);
+        assert_eq!(app.issues[0].number, 1);
+        assert_eq!(app.issues[1].number, 2);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_issues_fetched_empty() {
+        let (mut app, _rx) = create_test_app();
+
+        app.handle_session_event(SessionEvent::IssuesFetched { result: Ok(vec![]) });
+
+        assert!(app.issues.is_empty());
+        assert_eq!(app.popup_state.issue_list.selected(), None);
+    }
+
+    #[test]
+    fn test_issues_fetched_error() {
+        let (mut app, _rx) = create_test_app();
+
+        app.handle_session_event(SessionEvent::IssuesFetched {
+            result: Err("Network error".to_string()),
+        });
+
+        // Should not crash, issues remain empty
+        assert!(app.issues.is_empty());
+    }
+
+    // === IssueFetched Event Tests ===
+
+    #[test]
+    fn test_issue_fetched_transitions_to_generating() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        app.handle_session_event(SessionEvent::IssueFetched { issue_number: 42 });
+
+        assert!(matches!(
+            app.state,
+            AppState::IssueLoading {
+                issue_number: 42,
+                phase: IssueLoadingPhase::GeneratingActions
+            }
+        ));
+    }
+
+    #[test]
+    fn test_issue_fetched_wrong_issue_number_ignored() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        // Different issue number should be ignored
+        app.handle_session_event(SessionEvent::IssueFetched { issue_number: 99 });
+
+        // State unchanged
+        assert!(matches!(
+            app.state,
+            AppState::IssueLoading {
+                issue_number: 42,
+                phase: IssueLoadingPhase::FetchingIssue
+            }
+        ));
+    }
+
+    #[test]
+    fn test_issue_fetched_not_in_loading_state() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::Normal;
+
+        // Should not crash when not in loading state
+        app.handle_session_event(SessionEvent::IssueFetched { issue_number: 42 });
+
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    // === IssueActionsFetched Event Tests ===
+
+    #[test]
+    fn test_issue_actions_fetched_success() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::GeneratingActions,
+        };
+
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/issue-42".to_string(),
+                action: ActionType::Implement,
+                prompt: "Implement #42".to_string(),
+            },
+            ActionChoice {
+                branch: "survey/issue-42".to_string(),
+                action: ActionType::Survey,
+                prompt: "Survey #42".to_string(),
+            },
+        ];
+
+        app.handle_session_event(SessionEvent::IssueActionsFetched {
+            issue_number: 42,
+            result: Ok(choices),
+        });
+
+        if let AppState::ActionSelectPopup {
+            issue_number,
+            choices,
+        } = &app.state
+        {
+            assert_eq!(*issue_number, 42);
+            assert_eq!(choices.len(), 2);
+        } else {
+            panic!("Expected ActionSelectPopup state");
+        }
+        assert_eq!(app.action_select_state.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_issue_actions_fetched_empty() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::GeneratingActions,
+        };
+
+        app.handle_session_event(SessionEvent::IssueActionsFetched {
+            issue_number: 42,
+            result: Ok(vec![]),
+        });
+
+        // Returns to Normal state after empty choices
+        // Note: show_error is called but state is overwritten to Normal
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    #[test]
+    fn test_issue_actions_fetched_error() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::GeneratingActions,
+        };
+
+        app.handle_session_event(SessionEvent::IssueActionsFetched {
+            issue_number: 42,
+            result: Err("Claude API error".to_string()),
+        });
+
+        // Returns to Normal state after error
+        // Note: show_error is called but state is overwritten to Normal
+        assert_eq!(app.state, AppState::Normal);
+    }
+
+    // === Cross-Section Navigation with Issues ===
+
+    #[test]
+    fn test_cross_section_next_from_branch_input_to_issues_only() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.sessions.clear();
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_from_sessions_to_issues_no_worktrees() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::Sessions;
+        app.popup_state.session_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_from_worktrees_to_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            PathBuf::from("/path"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Worktrees;
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_next_within_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_cross_section_next_issues_wrap_to_branch_input() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(1)); // Last issue
+
+        app.cross_section_next();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn test_cross_section_prev_from_branch_input_to_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.popup_state.section = PopupSection::BranchInput;
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(2)); // Last issue
+    }
+
+    #[test]
+    fn test_cross_section_prev_within_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(3);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(2));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Issues);
+        assert_eq!(app.popup_state.issue_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_cross_section_prev_issues_to_worktrees() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.worktrees.push(WorktreeItem::new(
+            "branch-1",
+            PathBuf::from("/path/1"),
+            GitWorktreeStatus::default(),
+        ));
+        app.worktrees.push(WorktreeItem::new(
+            "branch-2",
+            PathBuf::from("/path/2"),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Worktrees);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1)); // Last worktree
+    }
+
+    #[test]
+    fn test_cross_section_prev_issues_to_sessions_no_worktrees() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.sessions.push(SessionSnapshot {
+            id: uuid::Uuid::new_v4(),
+            name: "session-1".to_string(),
+            status: SessionStatus::Running,
+            branch: None,
+        });
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::Sessions);
+        assert_eq!(app.popup_state.session_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_cross_section_prev_issues_to_branch_input_no_worktrees_no_sessions() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.sessions.clear();
+        app.worktrees.clear();
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        app.cross_section_prev();
+
+        assert_eq!(app.popup_state.section, PopupSection::BranchInput);
+    }
+
+    #[test]
+    fn test_handle_enter_for_section_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(0));
+
+        let action = app.handle_enter_for_section();
+
+        assert_eq!(action, Some(AppAction::SelectIssue { number: 1 }));
+    }
+
+    #[test]
+    fn test_handle_enter_for_section_issues_no_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.section = PopupSection::Issues;
+        // No issues
+
+        let action = app.handle_enter_for_section();
+
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_workspace_popup_ctrl_m_confirm_in_issues() {
+        let (mut app, _rx) = create_test_app_with_issues(2);
+        app.state = AppState::WorkspacePopup;
+        app.popup_state.section = PopupSection::Issues;
+        app.popup_state.issue_list.select(Some(1));
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+
+        assert_eq!(action, Some(AppAction::SelectIssue { number: 2 }));
+    }
+
+    // === Phase 8: Additional Coverage Tests ===
+
+    #[test]
+    fn test_handle_key_issue_loading_esc() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_handle_key_issue_loading_unhandled() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::IssueLoading {
+            issue_number: 42,
+            phase: IssueLoadingPhase::FetchingIssue,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_ctrl_m() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![ActionChoice {
+            branch: "feat/issue-42".to_string(),
+            action: ActionType::Implement,
+            prompt: "Implement #42".to_string(),
+        }];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+        app.action_select_state.list_state.select(Some(0));
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectActionChoice { index: 0 }));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_ctrl_m_no_selection() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_unhandled_char() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_tab_toggle() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_left_toggle() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        let key = KeyEvent::new(KeyCode::Left, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_right_toggle() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::TogglePermissionsChoice));
+    }
+
+    #[test]
+    fn test_handle_key_confirm_permissions_unhandled_char() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, None);
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_up_arrow() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectPrev));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_down_arrow() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectNext));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_vim_j() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectNext));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_vim_k() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectPrev));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_emacs_ctrl_n() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectNext));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_popup_emacs_ctrl_p() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices: vec![],
+        };
+
+        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectPrev));
+    }
+
+    #[test]
+    fn test_handle_key_action_select_enter_with_selection() {
+        use crate::github::{ActionChoice, ActionType};
+
+        let (mut app, _rx) = create_test_app();
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/issue-1".to_string(),
+                action: ActionType::Implement,
+                prompt: "First".to_string(),
+            },
+            ActionChoice {
+                branch: "feat/issue-2".to_string(),
+                action: ActionType::Survey,
+                prompt: "Second".to_string(),
+            },
+        ];
+        app.state = AppState::ActionSelectPopup {
+            issue_number: 42,
+            choices,
+        };
+        app.action_select_state.list_state.select(Some(1));
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::SelectActionChoice { index: 1 }));
+    }
+
+    #[test]
+    fn test_confirm_permissions_ctrl_enter_when_yes() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::ConfirmDangerousPermissions));
+    }
+
+    #[test]
+    fn test_confirm_permissions_ctrl_enter_when_no() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: false,
+        };
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        let action = app.handle_key(key);
+        assert_eq!(action, Some(AppAction::CancelIssueFlow));
+    }
+
+    #[test]
+    fn test_confirm_permissions_plain_enter_unhandled() {
+        let (mut app, _rx) = create_test_app();
+        app.state = AppState::ConfirmPermissions {
+            branch: "feat/test".to_string(),
+            prompt: "Test".to_string(),
+            selected_yes: true,
+        };
+
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let action = app.handle_key(key);
+        // Plain Enter without Ctrl is unhandled
+        assert_eq!(action, None);
+    }
 }

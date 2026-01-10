@@ -19,7 +19,8 @@ pub use error::{
     ConfigError, GitHubError, HooksError, NotificationError, SessionError, WorktreeError,
 };
 pub use github::{
-    ActionChoice, ActionType, GitHubIssue, fetch_issue, fetch_issue_list, generate_choices,
+    ActionChoice, ActionType, GitHubClient, GitHubIssue, NativeGitHubClient, fetch_issue,
+    fetch_issue_list, generate_choices,
 };
 pub use hooks::{
     HookEvent, HookEventType, HooksClient, HooksServer, current_socket_path, default_socket_path,
