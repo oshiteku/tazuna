@@ -6,7 +6,7 @@ pub mod manager;
 pub mod osc;
 pub mod pty;
 
-pub use manager::{SessionCommand, SessionEvent, SessionManager};
+pub use manager::{AutoInputStep, SessionCommand, SessionEvent, SessionManager};
 pub use osc::{OscParser, OscResult};
 pub use pty::{NativePty, PtyConfig, PtyHandle};
 

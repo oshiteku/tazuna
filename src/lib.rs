@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod config;
 pub mod error;
+pub mod github;
 pub mod hooks;
 pub mod notification;
 pub mod session;
@@ -14,14 +15,20 @@ pub mod worktree;
 
 pub use cli::{Cli, Commands};
 pub use config::Config;
-pub use error::{ConfigError, HooksError, NotificationError, SessionError, WorktreeError};
+pub use error::{
+    ConfigError, GitHubError, HooksError, NotificationError, SessionError, WorktreeError,
+};
+pub use github::{
+    ActionChoice, ActionType, GitHubClient, GitHubIssue, NativeGitHubClient, fetch_issue,
+    fetch_issue_list, generate_choices,
+};
 pub use hooks::{
     HookEvent, HookEventType, HooksClient, HooksServer, current_socket_path, default_socket_path,
     socket_path_for_pid,
 };
 pub use notification::{NotificationManager, NotificationStatus, TerminalBell, WebhookNotifier};
 pub use session::{
-    NativePty, OscParser, OscResult, PtyConfig, PtyHandle, Session, SessionCommand, SessionEvent,
-    SessionId, SessionManager, SessionStatus,
+    AutoInputStep, NativePty, OscParser, OscResult, PtyConfig, PtyHandle, Session, SessionCommand,
+    SessionEvent, SessionId, SessionManager, SessionStatus,
 };
 pub use worktree::{NativeWorktreeManager, WorktreeInfo, WorktreeManager};

@@ -13,6 +13,7 @@ use ratatui::{
 };
 use throbber_widgets_tui::{Throbber, ThrobberState, WhichUse};
 
+use crate::github::{ActionChoice, ActionType};
 use crate::tui::tabs::StatusIndicator;
 use crate::worktree::GitWorktreeStatus;
 
@@ -28,6 +29,10 @@ pub enum WorktreeLoadingState {
     Pulling { path: PathBuf },
     /// Deleting a worktree
     Deleting { path: PathBuf },
+    /// Fetching GitHub issues
+    FetchingIssues,
+    /// Generating action choices for an issue
+    GeneratingActions { issue_number: u32 },
 }
 
 /// Section focus within combined workspace popup
@@ -40,6 +45,8 @@ pub enum PopupSection {
     Sessions,
     /// Available worktrees list
     Worktrees,
+    /// GitHub issues list
+    Issues,
 }
 
 impl PopupSection {
@@ -49,7 +56,8 @@ impl PopupSection {
         match self {
             Self::BranchInput => Self::Sessions,
             Self::Sessions => Self::Worktrees,
-            Self::Worktrees => Self::BranchInput,
+            Self::Worktrees => Self::Issues,
+            Self::Issues => Self::BranchInput,
         }
     }
 
@@ -57,9 +65,10 @@ impl PopupSection {
     #[must_use]
     pub fn prev(self) -> Self {
         match self {
-            Self::BranchInput => Self::Worktrees,
+            Self::BranchInput => Self::Issues,
             Self::Sessions => Self::BranchInput,
             Self::Worktrees => Self::Sessions,
+            Self::Issues => Self::Worktrees,
         }
     }
 }
@@ -141,6 +150,29 @@ impl WorktreeItem {
     }
 }
 
+/// Issue item for popup display
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueItem {
+    /// Issue number
+    pub number: u32,
+    /// Issue title
+    pub title: String,
+    /// Labels (comma-separated for display)
+    pub labels: String,
+}
+
+impl IssueItem {
+    /// Create new issue item
+    #[must_use]
+    pub fn new(number: u32, title: impl Into<String>, labels: impl Into<String>) -> Self {
+        Self {
+            number,
+            title: title.into(),
+            labels: labels.into(),
+        }
+    }
+}
+
 /// Combined workspace popup state
 #[derive(Debug, Default)]
 pub struct WorkspacePopupState {
@@ -154,6 +186,8 @@ pub struct WorkspacePopupState {
     pub session_list: ListState,
     /// Worktree list selection
     pub worktree_list: ListState,
+    /// Issue list selection
+    pub issue_list: ListState,
     /// Loading state for async operations
     pub loading: WorktreeLoadingState,
     /// Spinner animation state
@@ -247,6 +281,8 @@ impl WorkspacePopupState {
             WorktreeLoadingState::Fetching => "Fetching...",
             WorktreeLoadingState::Pulling { .. } => "Pulling...",
             WorktreeLoadingState::Deleting { .. } => "Deleting...",
+            WorktreeLoadingState::FetchingIssues => "Loading issues...",
+            WorktreeLoadingState::GeneratingActions { .. } => "Generating actions...",
         }
     }
 }
@@ -580,12 +616,14 @@ impl Widget for SessionTerminatedPopup<'_> {
     }
 }
 
-/// Combined workspace popup widget (sessions + worktrees + branch input)
+/// Combined workspace popup widget (sessions + worktrees + issues + branch input)
 pub struct WorkspacePopup<'a> {
     /// Active sessions
     sessions: &'a [SessionItem],
     /// Available worktrees
     worktrees: &'a [WorktreeItem],
+    /// GitHub issues
+    issues: &'a [IssueItem],
     /// Branch name input
     input: &'a str,
     /// Cursor position in input
@@ -600,6 +638,7 @@ impl<'a> WorkspacePopup<'a> {
     pub fn new(
         sessions: &'a [SessionItem],
         worktrees: &'a [WorktreeItem],
+        issues: &'a [IssueItem],
         input: &'a str,
         cursor: usize,
         section: PopupSection,
@@ -607,6 +646,7 @@ impl<'a> WorkspacePopup<'a> {
         Self {
             sessions,
             worktrees,
+            issues,
             input,
             cursor,
             section,
@@ -739,6 +779,47 @@ impl<'a> WorkspacePopup<'a> {
 
         StatefulWidget::render(list, area, buf, state);
     }
+
+    fn render_issues_section(&self, area: Rect, buf: &mut Buffer, state: &mut ListState) {
+        let is_focused = matches!(self.section, PopupSection::Issues);
+        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
+
+        let items: Vec<ListItem> = self
+            .issues
+            .iter()
+            .map(|issue| {
+                let number = Span::styled(
+                    format!("#{} ", issue.number),
+                    Style::default().fg(Color::Yellow),
+                );
+                let title = Span::raw(&issue.title);
+                let mut spans = vec![number, title];
+                if !issue.labels.is_empty() {
+                    spans.push(Span::styled(
+                        format!(" [{}]", issue.labels),
+                        Style::default().fg(Color::Magenta),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title("Issues (Enter: start work)")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(border_color)),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> ");
+
+        StatefulWidget::render(list, area, buf, state);
+    }
 }
 
 impl StatefulWidget for WorkspacePopup<'_> {
@@ -750,20 +831,22 @@ impl StatefulWidget for WorkspacePopup<'_> {
         // Clear background
         Clear.render(area, buf);
 
-        // Calculate layout: Input(3) | Sessions(40%) | Worktrees(remaining) | Spinner(1 if loading)
+        // Calculate layout: Input(3) | Sessions(30%) | Worktrees(25%) | Issues(25%) | Spinner(1 if loading)
         let has_spinner = state.is_loading();
         let constraints = if has_spinner {
             vec![
                 Constraint::Length(3),      // Input
-                Constraint::Percentage(40), // Sessions
-                Constraint::Min(4),         // Worktrees
+                Constraint::Percentage(30), // Sessions
+                Constraint::Percentage(25), // Worktrees
+                Constraint::Min(4),         // Issues
                 Constraint::Length(1),      // Spinner
             ]
         } else {
             vec![
                 Constraint::Length(3),      // Input
-                Constraint::Percentage(40), // Sessions
-                Constraint::Min(5),         // Worktrees
+                Constraint::Percentage(30), // Sessions
+                Constraint::Percentage(25), // Worktrees
+                Constraint::Min(5),         // Issues
             ]
         };
 
@@ -775,6 +858,7 @@ impl StatefulWidget for WorkspacePopup<'_> {
         self.render_input_section(chunks[0], buf);
         self.render_sessions_section(chunks[1], buf, &mut state.session_list);
         self.render_worktrees_section(chunks[2], buf, &mut state.worktree_list);
+        self.render_issues_section(chunks[3], buf, &mut state.issue_list);
 
         // Render spinner if loading
         if has_spinner {
@@ -783,7 +867,294 @@ impl StatefulWidget for WorkspacePopup<'_> {
                 .style(Style::default().fg(Color::Cyan))
                 .throbber_style(Style::default().fg(Color::Yellow))
                 .use_type(WhichUse::Spin);
-            StatefulWidget::render(throbber, chunks[3], buf, &mut state.throbber_state);
+            StatefulWidget::render(throbber, chunks[4], buf, &mut state.throbber_state);
+        }
+    }
+}
+
+/// State for action selection popup
+#[derive(Debug, Default)]
+pub struct ActionSelectPopupState {
+    /// List selection state
+    pub list_state: ListState,
+}
+
+impl ActionSelectPopupState {
+    /// Create new action select popup state
+    #[must_use]
+    pub fn new() -> Self {
+        let mut state = Self::default();
+        state.list_state.select(Some(0));
+        state
+    }
+
+    /// Select next item
+    pub fn select_next(&mut self, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let i = match self.list_state.selected() {
+            Some(i) => (i + 1) % len,
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+    }
+
+    /// Select previous item
+    pub fn select_prev(&mut self, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let i = match self.list_state.selected() {
+            Some(i) => {
+                if i == 0 {
+                    len - 1
+                } else {
+                    i - 1
+                }
+            }
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+    }
+
+    /// Get currently selected index
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        self.list_state.selected()
+    }
+}
+
+/// Action selection popup widget
+///
+/// Displays generated action choices for an issue.
+pub struct ActionSelectPopup<'a> {
+    /// Issue number for title
+    issue_number: u32,
+    /// Available action choices
+    choices: &'a [ActionChoice],
+}
+
+impl<'a> ActionSelectPopup<'a> {
+    /// Create new action select popup
+    #[must_use]
+    pub fn new(issue_number: u32, choices: &'a [ActionChoice]) -> Self {
+        Self {
+            issue_number,
+            choices,
+        }
+    }
+
+    /// Get action type color
+    fn action_color(action: ActionType) -> Color {
+        match action {
+            ActionType::Implement => Color::Green,
+            ActionType::Survey => Color::Cyan,
+            ActionType::Bugfix => Color::Red,
+            ActionType::Refactor => Color::Yellow,
+            ActionType::Docs => Color::Magenta,
+        }
+    }
+
+    /// Truncate string to max length with ellipsis
+    fn truncate(s: &str, max_len: usize) -> String {
+        if s.len() <= max_len {
+            s.to_string()
+        } else {
+            format!("{}...", &s[..max_len.saturating_sub(3)])
+        }
+    }
+}
+
+impl StatefulWidget for ActionSelectPopup<'_> {
+    type State = ActionSelectPopupState;
+
+    fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
+        // Clear background
+        Clear.render(area, buf);
+
+        // Calculate available width for prompt (total - action(10) - branch(25) - separators(6))
+        let prompt_width = area.width.saturating_sub(45) as usize;
+
+        // Create list items: [icon] action | branch | prompt
+        let items: Vec<ListItem> = self
+            .choices
+            .iter()
+            .map(|choice| {
+                let icon = Span::styled(
+                    format!("[{}] ", choice.action.icon()),
+                    Style::default().fg(Self::action_color(choice.action)),
+                );
+                let action = Span::styled(
+                    format!("{:10}", choice.action.as_str()),
+                    Style::default().fg(Self::action_color(choice.action)),
+                );
+                let branch = Span::styled(
+                    format!("{:25}", Self::truncate(&choice.branch, 23)),
+                    Style::default().fg(Color::Yellow),
+                );
+                let prompt = Span::styled(
+                    Self::truncate(&choice.prompt, prompt_width),
+                    Style::default().fg(Color::Gray),
+                );
+                ListItem::new(Line::from(vec![
+                    icon,
+                    action,
+                    Span::raw(" "),
+                    branch,
+                    Span::raw(" "),
+                    prompt,
+                ]))
+            })
+            .collect();
+
+        let title = format!(
+            "Select Action for Issue #{} (Enter: select, Esc/Ctrl-g: cancel)",
+            self.issue_number
+        );
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Cyan)),
+            )
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("> ");
+
+        StatefulWidget::render(list, area, buf, &mut state.list_state);
+    }
+}
+
+/// Confirm dangerous permissions popup widget
+///
+/// Asks user to confirm using --dangerously-skip-permissions flag.
+pub struct ConfirmPermissionsPopup<'a> {
+    /// Branch name to be created
+    branch: &'a str,
+    /// Selected option (false = No, true = Yes)
+    pub selected_yes: bool,
+}
+
+impl<'a> ConfirmPermissionsPopup<'a> {
+    /// Create new confirm permissions popup
+    #[must_use]
+    pub fn new(branch: &'a str) -> Self {
+        Self {
+            branch,
+            selected_yes: false,
+        }
+    }
+
+    /// Set selected to Yes
+    #[must_use]
+    pub fn select_yes(mut self) -> Self {
+        self.selected_yes = true;
+        self
+    }
+
+    /// Set selected to No
+    #[must_use]
+    pub fn select_no(mut self) -> Self {
+        self.selected_yes = false;
+        self
+    }
+}
+
+impl Widget for ConfirmPermissionsPopup<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        Clear.render(area, buf);
+
+        let block = Block::default()
+            .title(" ⚠ Dangerous Permissions Mode ")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Yellow));
+
+        let inner = block.inner(area);
+        block.render(area, buf);
+
+        if inner.height > 0 && inner.width > 2 {
+            // Warning message
+            let warning1 = Line::from(Span::styled(
+                "This will start Claude Code with:",
+                Style::default().fg(Color::White),
+            ));
+            buf.set_line(
+                inner.x + 1,
+                inner.y,
+                &warning1,
+                inner.width.saturating_sub(2),
+            );
+
+            let flag = Line::from(Span::styled(
+                "--dangerously-skip-permissions",
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ));
+            buf.set_line(
+                inner.x + 1,
+                inner.y + 1,
+                &flag,
+                inner.width.saturating_sub(2),
+            );
+
+            // Branch info
+            if inner.height > 3 {
+                let branch_line = Line::from(vec![
+                    Span::styled("Branch: ", Style::default().fg(Color::Gray)),
+                    Span::styled(self.branch, Style::default().fg(Color::Yellow)),
+                ]);
+                buf.set_line(
+                    inner.x + 1,
+                    inner.y + 3,
+                    &branch_line,
+                    inner.width.saturating_sub(2),
+                );
+            }
+
+            // Warning details
+            if inner.height > 5 {
+                let detail = Line::from(Span::styled(
+                    "Claude can run any command without asking.",
+                    Style::default().fg(Color::Gray),
+                ));
+                buf.set_line(
+                    inner.x + 1,
+                    inner.y + 5,
+                    &detail,
+                    inner.width.saturating_sub(2),
+                );
+            }
+
+            // Options
+            if inner.height > 7 {
+                let yes_style = if self.selected_yes {
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::Gray)
+                };
+                let no_style = if self.selected_yes {
+                    Style::default().fg(Color::Gray)
+                } else {
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD)
+                };
+
+                let options = Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled("[Y]es, I understand the risks", yes_style),
+                    Span::raw("   "),
+                    Span::styled("[N]o, cancel", no_style),
+                ]);
+
+                let options_y = inner.y + inner.height.saturating_sub(2);
+                buf.set_line(inner.x, options_y, &options, inner.width);
+            }
         }
     }
 }
@@ -920,14 +1291,16 @@ mod tests {
     fn popup_section_next_cycles() {
         assert_eq!(PopupSection::BranchInput.next(), PopupSection::Sessions);
         assert_eq!(PopupSection::Sessions.next(), PopupSection::Worktrees);
-        assert_eq!(PopupSection::Worktrees.next(), PopupSection::BranchInput);
+        assert_eq!(PopupSection::Worktrees.next(), PopupSection::Issues);
+        assert_eq!(PopupSection::Issues.next(), PopupSection::BranchInput);
     }
 
     #[test]
     fn popup_section_prev_cycles() {
-        assert_eq!(PopupSection::BranchInput.prev(), PopupSection::Worktrees);
+        assert_eq!(PopupSection::BranchInput.prev(), PopupSection::Issues);
         assert_eq!(PopupSection::Sessions.prev(), PopupSection::BranchInput);
         assert_eq!(PopupSection::Worktrees.prev(), PopupSection::Sessions);
+        assert_eq!(PopupSection::Issues.prev(), PopupSection::Worktrees);
     }
 
     // WorktreeItem tests
@@ -1024,7 +1397,13 @@ mod tests {
         assert_eq!(state.section, PopupSection::Worktrees);
 
         state.next_section();
+        assert_eq!(state.section, PopupSection::Issues);
+
+        state.next_section();
         assert_eq!(state.section, PopupSection::BranchInput);
+
+        state.prev_section();
+        assert_eq!(state.section, PopupSection::Issues);
 
         state.prev_section();
         assert_eq!(state.section, PopupSection::Worktrees);
@@ -1126,7 +1505,8 @@ mod tests {
     fn workspace_popup_renders_empty() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1146,7 +1526,7 @@ mod tests {
             SessionItem::new("session-2", StatusIndicator::Terminated),
         ];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1167,7 +1547,7 @@ mod tests {
                 .branch(Some("bugfix/issue".to_string())),
         ];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1203,7 +1583,7 @@ mod tests {
                 },
             ),
         ];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Worktrees);
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1228,6 +1608,7 @@ mod tests {
         let popup = WorkspacePopup::new(
             &sessions,
             &worktrees,
+            &[],
             "feature/",
             8,
             PopupSection::BranchInput,
@@ -1249,19 +1630,20 @@ mod tests {
         let area = Rect::new(0, 0, 60, 20);
 
         // BranchInput focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
 
         // Sessions focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Sessions);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
 
         // Worktrees focused
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::Worktrees);
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Worktrees);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
         popup.render(area, &mut buf, &mut state);
@@ -1483,7 +1865,8 @@ mod tests {
     fn workspace_popup_renders_with_spinner_when_loading() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1499,7 +1882,8 @@ mod tests {
     fn workspace_popup_renders_pulling_spinner() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1517,7 +1901,8 @@ mod tests {
     fn workspace_popup_renders_deleting_spinner() {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
-        let popup = WorkspacePopup::new(&sessions, &worktrees, "", 0, PopupSection::BranchInput);
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::BranchInput);
         let area = Rect::new(0, 0, 60, 25);
         let mut buf = Buffer::empty(area);
         let mut state = WorkspacePopupState::new();
@@ -1605,6 +1990,279 @@ mod tests {
         let output = buffer_to_string(&buf);
         // Small area may not show hint, but should show title
         assert!(output.contains("Session Terminated"));
+    }
+
+    // === ActionSelectPopup tests ===
+
+    #[test]
+    fn action_select_popup_state_new() {
+        let state = ActionSelectPopupState::new();
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn action_select_popup_state_select_next() {
+        let mut state = ActionSelectPopupState::new();
+        state.select_next(3);
+        assert_eq!(state.selected(), Some(1));
+        state.select_next(3);
+        assert_eq!(state.selected(), Some(2));
+        state.select_next(3);
+        assert_eq!(state.selected(), Some(0)); // wraps
+    }
+
+    #[test]
+    fn action_select_popup_state_select_prev() {
+        let mut state = ActionSelectPopupState::new();
+        state.select_prev(3);
+        assert_eq!(state.selected(), Some(2)); // wraps to end
+        state.select_prev(3);
+        assert_eq!(state.selected(), Some(1));
+    }
+
+    #[test]
+    fn action_select_popup_state_empty_list() {
+        let mut state = ActionSelectPopupState::new();
+        state.select_next(0); // should not panic
+        state.select_prev(0); // should not panic
+    }
+
+    #[test]
+    fn action_select_popup_renders() {
+        use crate::github::ActionType;
+
+        let choices = vec![
+            ActionChoice {
+                branch: "feat/issue-42".to_string(),
+                action: ActionType::Implement,
+                prompt: "Implement feature #42".to_string(),
+            },
+            ActionChoice {
+                branch: "survey/issue-42".to_string(),
+                action: ActionType::Survey,
+                prompt: "Survey codebase for #42".to_string(),
+            },
+        ];
+        let popup = ActionSelectPopup::new(42, &choices);
+        let area = Rect::new(0, 0, 80, 10);
+        let mut buf = Buffer::empty(area);
+        let mut state = ActionSelectPopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Issue #42"));
+        assert!(output.contains("[+]")); // implement icon
+        assert!(output.contains("[?]")); // survey icon
+        assert!(output.contains("feat/issue-42"));
+        assert!(output.contains("Implement"));
+    }
+
+    #[test]
+    fn action_select_popup_truncate() {
+        let short = ActionSelectPopup::truncate("short", 10);
+        assert_eq!(short, "short");
+
+        let long = ActionSelectPopup::truncate("this is a very long string", 15);
+        assert_eq!(long, "this is a ve...");
+    }
+
+    #[test]
+    fn action_select_popup_action_color() {
+        assert_eq!(
+            ActionSelectPopup::action_color(ActionType::Implement),
+            Color::Green
+        );
+        assert_eq!(
+            ActionSelectPopup::action_color(ActionType::Survey),
+            Color::Cyan
+        );
+        assert_eq!(
+            ActionSelectPopup::action_color(ActionType::Bugfix),
+            Color::Red
+        );
+        assert_eq!(
+            ActionSelectPopup::action_color(ActionType::Refactor),
+            Color::Yellow
+        );
+        assert_eq!(
+            ActionSelectPopup::action_color(ActionType::Docs),
+            Color::Magenta
+        );
+    }
+
+    // === ConfirmPermissionsPopup tests ===
+
+    #[test]
+    fn confirm_permissions_popup_new() {
+        let popup = ConfirmPermissionsPopup::new("feat/issue-42");
+        assert!(!popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_permissions_popup_select_yes() {
+        let popup = ConfirmPermissionsPopup::new("feat/issue-42").select_yes();
+        assert!(popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_permissions_popup_select_no() {
+        let popup = ConfirmPermissionsPopup::new("feat/issue-42")
+            .select_yes()
+            .select_no();
+        assert!(!popup.selected_yes);
+    }
+
+    #[test]
+    fn confirm_permissions_popup_renders() {
+        let popup = ConfirmPermissionsPopup::new("feat/issue-42");
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("Dangerous Permissions"));
+        assert!(output.contains("--dangerously-skip-permissions"));
+        assert!(output.contains("feat/issue-42"));
+        assert!(output.contains("[Y]es"));
+        assert!(output.contains("[N]o"));
+    }
+
+    #[test]
+    fn confirm_permissions_popup_renders_yes_selected() {
+        let popup = ConfirmPermissionsPopup::new("test-branch").select_yes();
+        let area = Rect::new(0, 0, 60, 12);
+        let mut buf = Buffer::empty(area);
+
+        popup.render(area, &mut buf);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("test-branch"));
+    }
+
+    // === Additional Coverage Tests ===
+
+    #[test]
+    fn worktree_loading_state_fetching_issues_eq() {
+        assert_eq!(
+            WorktreeLoadingState::FetchingIssues,
+            WorktreeLoadingState::FetchingIssues
+        );
+    }
+
+    #[test]
+    fn worktree_loading_state_generating_actions_eq() {
+        assert_eq!(
+            WorktreeLoadingState::GeneratingActions { issue_number: 42 },
+            WorktreeLoadingState::GeneratingActions { issue_number: 42 }
+        );
+    }
+
+    #[test]
+    fn workspace_popup_state_is_loading_fetching_issues() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::FetchingIssues;
+        assert!(state.is_loading());
+    }
+
+    #[test]
+    fn workspace_popup_state_is_loading_generating_actions() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
+        assert!(state.is_loading());
+    }
+
+    #[test]
+    fn workspace_popup_state_loading_message_fetching_issues() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::FetchingIssues;
+        assert_eq!(state.loading_message(), "Loading issues...");
+    }
+
+    #[test]
+    fn workspace_popup_state_loading_message_generating_actions() {
+        let mut state = WorkspacePopupState::new();
+        state.loading = WorktreeLoadingState::GeneratingActions { issue_number: 42 };
+        assert_eq!(state.loading_message(), "Generating actions...");
+    }
+
+    #[test]
+    fn action_select_popup_state_select_next_no_initial_selection() {
+        let mut state = ActionSelectPopupState::new();
+        // Clear the initial selection
+        state.list_state = ListState::default();
+        assert_eq!(state.selected(), None);
+
+        state.select_next(3);
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn action_select_popup_state_select_prev_no_initial_selection() {
+        let mut state = ActionSelectPopupState::new();
+        // Clear the initial selection
+        state.list_state = ListState::default();
+        assert_eq!(state.selected(), None);
+
+        state.select_prev(3);
+        assert_eq!(state.selected(), Some(0));
+    }
+
+    #[test]
+    fn workspace_popup_renders_with_issues() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![
+            IssueItem::new(1, "First issue", "bug"),
+            IssueItem::new(2, "Second issue", "enhancement"),
+        ];
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("#1"));
+        assert!(output.contains("First issue"));
+        assert!(output.contains("[bug]"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_issues_without_labels() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![IssueItem::new(42, "No labels issue", "")];
+        let popup =
+            WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_string(&buf);
+        assert!(output.contains("#42"));
+        assert!(output.contains("No labels issue"));
+    }
+
+    #[test]
+    fn issue_item_new() {
+        let item = IssueItem::new(42, "Test issue", "bug, feature");
+        assert_eq!(item.number, 42);
+        assert_eq!(item.title, "Test issue");
+        assert_eq!(item.labels, "bug, feature");
+    }
+
+    #[test]
+    fn issue_item_new_empty_labels() {
+        let item = IssueItem::new(1, "Simple", "");
+        assert_eq!(item.number, 1);
+        assert_eq!(item.title, "Simple");
+        assert!(item.labels.is_empty());
     }
 
     mod snapshots {
