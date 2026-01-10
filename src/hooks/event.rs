@@ -173,6 +173,7 @@ impl HookEvent {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use rstest::rstest;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -189,112 +190,73 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hook_event_type_as_hook_name() {
-        assert_eq!(HookEventType::PreToolUse.as_hook_name(), "PreToolUse");
-        assert_eq!(HookEventType::PostToolUse.as_hook_name(), "PostToolUse");
-        assert_eq!(
-            HookEventType::PermissionRequest.as_hook_name(),
-            "PermissionRequest"
-        );
-        assert_eq!(HookEventType::Notification.as_hook_name(), "Notification");
-        assert_eq!(HookEventType::Stop.as_hook_name(), "Stop");
-        assert_eq!(HookEventType::SubagentStop.as_hook_name(), "SubagentStop");
-        assert_eq!(HookEventType::SessionStart.as_hook_name(), "SessionStart");
-        assert_eq!(HookEventType::SessionEnd.as_hook_name(), "SessionEnd");
-        assert_eq!(
-            HookEventType::UserPromptSubmit.as_hook_name(),
-            "UserPromptSubmit"
-        );
-        assert_eq!(HookEventType::PreCompact.as_hook_name(), "PreCompact");
+    #[rstest]
+    #[case(HookEventType::PreToolUse, "PreToolUse")]
+    #[case(HookEventType::PostToolUse, "PostToolUse")]
+    #[case(HookEventType::PermissionRequest, "PermissionRequest")]
+    #[case(HookEventType::Notification, "Notification")]
+    #[case(HookEventType::Stop, "Stop")]
+    #[case(HookEventType::SubagentStop, "SubagentStop")]
+    #[case(HookEventType::SessionStart, "SessionStart")]
+    #[case(HookEventType::SessionEnd, "SessionEnd")]
+    #[case(HookEventType::UserPromptSubmit, "UserPromptSubmit")]
+    #[case(HookEventType::PreCompact, "PreCompact")]
+    fn hook_event_type_as_hook_name(#[case] event_type: HookEventType, #[case] expected: &str) {
+        assert_eq!(event_type.as_hook_name(), expected);
     }
 
-    #[test]
-    fn from_payload_pre_tool_use() {
-        let payload = json!({
-            "hook_event_name": "PreToolUse",
-            "tool_name": "Bash",
-            "tool_input": {"command": "ls"}
-        });
+    #[rstest]
+    #[case(
+        json!({"hook_event_name": "PreToolUse", "tool_name": "Bash"}),
+        HookEventType::PreToolUse,
+        Some("Tool: Bash"),
+        false
+    )]
+    #[case(
+        json!({"hook_event_name": "Notification", "message": "Test msg"}),
+        HookEventType::Notification,
+        Some("Test msg"),
+        true
+    )]
+    #[case(
+        json!({"hook_event_name": "PermissionRequest", "tool_name": "Edit"}),
+        HookEventType::PermissionRequest,
+        Some("Permission requested for: Edit"),
+        false
+    )]
+    #[case(
+        json!({"hook_event_name": "Stop", "reason": "completed"}),
+        HookEventType::Stop,
+        Some("Agent stopped: completed"),
+        false
+    )]
+    #[case(
+        json!({"hook_event_name": "SessionStart"}),
+        HookEventType::SessionStart,
+        None,
+        false
+    )]
+    fn from_payload_success(
+        #[case] payload: serde_json::Value,
+        #[case] expected_type: HookEventType,
+        #[case] expected_msg: Option<&str>,
+        #[case] requires_attention: bool,
+    ) {
         let event = HookEvent::from_payload(test_session_id(), payload).expect("parse");
-        assert_eq!(event.event_type, HookEventType::PreToolUse);
-        assert_eq!(event.message(), Some("Tool: Bash".to_string()));
-        assert!(!event.requires_attention());
+        assert_eq!(event.event_type, expected_type);
+        assert_eq!(event.message().as_deref(), expected_msg);
+        assert_eq!(event.requires_attention(), requires_attention);
     }
 
-    #[test]
-    fn from_payload_notification() {
-        let payload = json!({
-            "hook_event_name": "Notification",
-            "type": "permission_prompt",
-            "message": "Claude needs permission to use Bash"
-        });
-        let event = HookEvent::from_payload(test_session_id(), payload).expect("parse");
-        assert_eq!(event.event_type, HookEventType::Notification);
-        assert_eq!(
-            event.message(),
-            Some("Claude needs permission to use Bash".to_string())
-        );
-        assert!(event.requires_attention());
-    }
-
-    #[test]
-    fn from_payload_permission_request() {
-        let payload = json!({
-            "hook_event_name": "PermissionRequest",
-            "tool_name": "Edit",
-            "permissions": ["write"]
-        });
-        let event = HookEvent::from_payload(test_session_id(), payload).expect("parse");
-        assert_eq!(event.event_type, HookEventType::PermissionRequest);
-        assert_eq!(
-            event.message(),
-            Some("Permission requested for: Edit".to_string())
-        );
-        // PermissionRequest should NOT require attention (Notification covers this)
-        assert!(!event.requires_attention());
-    }
-
-    #[test]
-    fn from_payload_stop() {
-        let payload = json!({
-            "hook_event_name": "Stop",
-            "reason": "completed"
-        });
-        let event = HookEvent::from_payload(test_session_id(), payload).expect("parse");
-        assert_eq!(event.event_type, HookEventType::Stop);
-        assert_eq!(
-            event.message(),
-            Some("Agent stopped: completed".to_string())
-        );
-        assert!(!event.requires_attention());
-    }
-
-    #[test]
-    fn from_payload_missing_hook_field() {
-        let payload = json!({"tool_name": "Bash"});
-        let result = HookEvent::from_payload(test_session_id(), payload);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn from_payload_unknown_hook() {
-        let payload = json!({"hook_event_name": "UnknownHook"});
-        let result = HookEvent::from_payload(test_session_id(), payload);
-        assert!(result.is_err());
+    #[rstest]
+    #[case(json!({"tool_name": "Bash"}))]
+    #[case(json!({"hook_event_name": "UnknownHook"}))]
+    fn from_payload_error(#[case] payload: serde_json::Value) {
+        assert!(HookEvent::from_payload(test_session_id(), payload).is_err());
     }
 
     #[test]
     fn all_hook_types_count() {
         assert_eq!(HookEventType::ALL.len(), 10);
-    }
-
-    #[test]
-    fn session_start_no_message() {
-        let payload = json!({"hook_event_name": "SessionStart"});
-        let event = HookEvent::from_payload(test_session_id(), payload).expect("parse");
-        assert_eq!(event.event_type, HookEventType::SessionStart);
-        assert!(event.message().is_none());
-        assert!(!event.requires_attention());
     }
 }
