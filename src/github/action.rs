@@ -132,13 +132,15 @@ fn build_prompt(issue: &GitHubIssue) -> String {
 
 Labels: {}
 
+IMPORTANT: DO NOT search or explore any codebase. Generate actions based ONLY on the issue information above.
+
 Generate 2-3 action choices with different approaches for this issue.
 Each choice must include:
 - branch: descriptive branch name (e.g., "feat/issue-integration", "fix/auth-bug")
 - action: one of implement, survey, bugfix, refactor, docs
-- prompt: short initial prompt for Claude Code session (MUST include issue number #{})
+- prompt: initial prompt for Claude Code session (MUST include issue number #{}, 10 words max)
 
-Focus on practical, actionable approaches."#,
+Respond immediately with practical, actionable approaches."#,
         issue.number, issue.title, issue.body, labels, issue.number
     )
 }
