@@ -1249,6 +1249,74 @@ mod tests {
         (app, cmd_rx)
     }
 
+    // === Test infrastructure helpers ===
+
+    /// Create app with pre-populated sessions
+    fn create_test_app_with_sessions(count: usize) -> (TuiApp, mpsc::Receiver<SessionCommand>) {
+        let (mut app, rx) = create_test_app();
+        for i in 0..count {
+            let id = SessionId::new_v4();
+            app.sessions.push(SessionSnapshot {
+                id,
+                name: format!("session-{i}"),
+                status: SessionStatus::Running,
+                branch: Some(format!("feature/{i}")),
+            });
+            app.terminal_buffers
+                .insert(id, vt100::Parser::new(24, 80, 1000));
+        }
+        if !app.sessions.is_empty() {
+            app.popup_state.session_list.select(Some(0));
+        }
+        (app, rx)
+    }
+
+    /// Create app with pre-populated worktrees
+    fn create_test_app_with_worktrees(count: usize) -> (TuiApp, mpsc::Receiver<SessionCommand>) {
+        let (mut app, rx) = create_test_app();
+        for i in 0..count {
+            app.worktrees.push(WorktreeItem::new(
+                format!("branch-{i}"),
+                PathBuf::from(format!("/path/worktree/{i}")),
+                GitWorktreeStatus::default(),
+            ));
+        }
+        if !app.worktrees.is_empty() {
+            app.popup_state.worktree_list.select(Some(0));
+        }
+        (app, rx)
+    }
+
+    /// Create terminated session for testing
+    fn create_terminated_session(id: SessionId, name: &str) -> SessionSnapshot {
+        SessionSnapshot {
+            id,
+            name: name.to_string(),
+            status: SessionStatus::Terminated { exit_code: Some(0) },
+            branch: None,
+        }
+    }
+
+    /// Create `HookEvent` for testing
+    fn create_test_hook_event(
+        event_type: crate::hooks::HookEventType,
+        requires_attention: bool,
+    ) -> crate::hooks::HookEvent {
+        use serde_json::json;
+        let payload = if requires_attention {
+            json!({
+                "hook_event_name": "Notification",
+                "type": "permission_prompt",
+                "message": "Test notification"
+            })
+        } else {
+            json!({
+                "hook_event_name": event_type.as_hook_name()
+            })
+        };
+        crate::hooks::HookEvent::from_payload(SessionId::new_v4(), payload).unwrap()
+    }
+
     #[test]
     fn test_initial_state_normal() {
         let (app, _rx) = create_test_app();
@@ -3106,5 +3174,483 @@ mod tests {
         let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
         let action = app.handle_key(key);
         assert_eq!(action, None);
+    }
+
+    // === Phase 2: render() snapshot tests ===
+    mod render_snapshots {
+        use super::*;
+        use insta::assert_snapshot;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        /// Render app to string buffer for snapshot testing
+        fn render_app_to_string(app: &mut TuiApp, width: u16, height: u16) -> String {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = Terminal::new(backend).unwrap();
+            terminal.draw(|f| app.render(f)).unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            crate::tui::test_utils::buffer_to_snapshot(&buffer)
+        }
+
+        #[test]
+        fn render_normal_empty_sessions() {
+            let (mut app, _rx) = create_test_app();
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_normal_with_sessions() {
+            let (mut app, _rx) = create_test_app_with_sessions(3);
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_workspace_popup() {
+            let (mut app, _rx) = create_test_app_with_sessions(2);
+            app.state = AppState::WorkspacePopup;
+            app.popup_state.section = PopupSection::Sessions;
+            app.popup_state.session_list.select(Some(0));
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_confirm_quit_popup() {
+            let (mut app, _rx) = create_test_app();
+            app.state = AppState::ConfirmQuit;
+            app.quit_selected_yes = false;
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_confirm_quit_yes_selected() {
+            let (mut app, _rx) = create_test_app();
+            app.state = AppState::ConfirmQuit;
+            app.quit_selected_yes = true;
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_error_popup() {
+            let (mut app, _rx) = create_test_app();
+            app.state = AppState::ErrorPopup {
+                message: "Failed to create worktree: branch already exists".to_string(),
+                previous: PreviousState::WorkspacePopup,
+            };
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_session_terminated_popup() {
+            let (mut app, _rx) = create_test_app();
+            let id = SessionId::new_v4();
+            app.sessions.push(SessionSnapshot {
+                id,
+                name: "feature-auth".to_string(),
+                status: SessionStatus::Terminated { exit_code: Some(0) },
+                branch: Some("feature/auth".to_string()),
+            });
+            app.terminal_buffers
+                .insert(id, vt100::Parser::new(24, 80, 1000));
+            app.state = AppState::SessionTerminatedPopup {
+                session_id: id,
+                exit_code: Some(0),
+            };
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_with_terminal_content() {
+            let (mut app, _rx) = create_test_app();
+            let id = SessionId::new_v4();
+            app.handle_session_event(SessionEvent::Created { id, branch: None });
+            app.handle_session_event(SessionEvent::Output {
+                id,
+                data: b"$ ls\r\nfile1.txt\r\nfile2.txt".to_vec(),
+            });
+            let output = render_app_to_string(&mut app, 80, 24);
+            assert_snapshot!(output);
+        }
+
+        #[test]
+        fn render_status_bar_with_branch() {
+            let (mut app, _rx) = create_test_app();
+            let id = SessionId::new_v4();
+            app.sessions.push(SessionSnapshot {
+                id,
+                name: "test-session".to_string(),
+                status: SessionStatus::Running,
+                branch: Some("feature/auth".to_string()),
+            });
+            app.terminal_buffers
+                .insert(id, vt100::Parser::new(24, 80, 1000));
+            let output = render_app_to_string(&mut app, 80, 24);
+            // Branch is styled with Gray color, so each char has [Gy] prefix
+            // Check for presence of branch name parts (styled)
+            assert!(output.contains("[Gy]f"));
+            assert!(output.contains("[Gy]a"));
+            assert!(output.contains("[Gy]u"));
+            assert!(output.contains("[Gy]t"));
+            assert!(output.contains("[Gy]h"));
+        }
+
+        #[test]
+        fn render_notifications_badge() {
+            let (mut app, _rx) = create_test_app_with_sessions(1);
+            app.notifications = 5;
+            let output = render_app_to_string(&mut app, 80, 24);
+            // Verify notification count visible
+            assert!(output.contains('5'));
+        }
+    }
+
+    // === Phase 3: SessionEvent handler tests ===
+
+    // WorktreesRefreshed tests
+    #[test]
+    fn test_worktrees_refreshed_updates_list() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.loading = WorktreeLoadingState::Fetching;
+
+        let worktrees = vec![
+            crate::worktree::WorktreeInfo {
+                branch: "main".to_string(),
+                path: PathBuf::from("/path/1"),
+                status: GitWorktreeStatus::default(),
+            },
+            crate::worktree::WorktreeInfo {
+                branch: "feature".to_string(),
+                path: PathBuf::from("/path/2"),
+                status: GitWorktreeStatus {
+                    dirty: true,
+                    ..Default::default()
+                },
+            },
+        ];
+
+        app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees });
+
+        assert_eq!(app.worktrees.len(), 2);
+        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(0));
+    }
+
+    #[test]
+    fn test_worktrees_refreshed_preserves_selection_when_valid() {
+        let (mut app, _rx) = create_test_app_with_worktrees(3);
+        app.popup_state.worktree_list.select(Some(1));
+
+        let worktrees = vec![
+            crate::worktree::WorktreeInfo {
+                branch: "new-1".to_string(),
+                path: PathBuf::from("/new/1"),
+                status: GitWorktreeStatus::default(),
+            },
+            crate::worktree::WorktreeInfo {
+                branch: "new-2".to_string(),
+                path: PathBuf::from("/new/2"),
+                status: GitWorktreeStatus::default(),
+            },
+        ];
+
+        app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees });
+
+        // Selection at 1 remains valid (2 items, index 1 valid)
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_worktrees_refreshed_empty_list() {
+        let (mut app, _rx) = create_test_app();
+        app.popup_state.worktree_list.select(Some(0));
+
+        app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees: vec![] });
+
+        assert!(app.worktrees.is_empty());
+        // Selection should remain (no auto-clear in current impl)
+    }
+
+    // WorktreeDeleted tests
+    #[test]
+    fn test_worktree_deleted_success_removes_from_list() {
+        let (mut app, _rx) = create_test_app();
+        let path = PathBuf::from("/test/worktree");
+        app.worktrees.push(WorktreeItem::new(
+            "branch",
+            path.clone(),
+            GitWorktreeStatus::default(),
+        ));
+        app.popup_state.worktree_list.select(Some(0));
+        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+
+        app.handle_session_event(SessionEvent::WorktreeDeleted {
+            path,
+            result: Ok(()),
+        });
+
+        assert!(app.worktrees.is_empty());
+        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+        assert_eq!(app.popup_state.worktree_list.selected(), None);
+    }
+
+    #[test]
+    fn test_worktree_deleted_adjusts_selection_down() {
+        let (mut app, _rx) = create_test_app_with_worktrees(3);
+        let path = app.worktrees[2].path.clone();
+        app.popup_state.worktree_list.select(Some(2)); // Last item selected
+        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+
+        app.handle_session_event(SessionEvent::WorktreeDeleted {
+            path,
+            result: Ok(()),
+        });
+
+        assert_eq!(app.worktrees.len(), 2);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1)); // Adjusted to last valid
+    }
+
+    #[test]
+    fn test_worktree_deleted_error_shows_error_popup() {
+        let (mut app, _rx) = create_test_app_with_worktrees(1);
+        let path = app.worktrees[0].path.clone();
+        app.popup_state.loading = WorktreeLoadingState::Deleting { path: path.clone() };
+
+        app.handle_session_event(SessionEvent::WorktreeDeleted {
+            path,
+            result: Err("Worktree has uncommitted changes".to_string()),
+        });
+
+        assert!(matches!(app.state, AppState::ErrorPopup { .. }));
+        assert_eq!(app.worktrees.len(), 1); // Not removed
+        assert_eq!(app.popup_state.loading, WorktreeLoadingState::Idle);
+    }
+
+    #[test]
+    fn test_worktree_deleted_middle_item_selection_stays() {
+        let (mut app, _rx) = create_test_app_with_worktrees(5);
+        let path = app.worktrees[2].path.clone();
+        app.popup_state.worktree_list.select(Some(1)); // Select item before deleted
+
+        app.handle_session_event(SessionEvent::WorktreeDeleted {
+            path,
+            result: Ok(()),
+        });
+
+        assert_eq!(app.worktrees.len(), 4);
+        assert_eq!(app.popup_state.worktree_list.selected(), Some(1)); // Unchanged
+    }
+
+    // HookReceived tests
+    #[test]
+    fn test_hook_received_notification_increments_count() {
+        let (mut app, _rx) = create_test_app();
+        app.notifications = 0;
+
+        let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
+        app.handle_session_event(SessionEvent::HookReceived { event });
+
+        assert_eq!(app.notifications, 1);
+    }
+
+    #[test]
+    fn test_hook_received_non_attention_no_increment() {
+        let (mut app, _rx) = create_test_app();
+        app.notifications = 0;
+
+        // PreToolUse doesn't require attention
+        let event = create_test_hook_event(crate::hooks::HookEventType::PreToolUse, false);
+        app.handle_session_event(SessionEvent::HookReceived { event });
+
+        assert_eq!(app.notifications, 0);
+    }
+
+    #[test]
+    fn test_hook_received_with_bell_enabled() {
+        // Note: Can't test actual bell output, but can verify no panic
+        let (cmd_tx, _rx) = mpsc::channel(16);
+        let mut app = TuiApp::new(cmd_tx, 10, true); // bell enabled
+
+        let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
+        app.handle_session_event(SessionEvent::HookReceived { event });
+
+        assert_eq!(app.notifications, 1);
+    }
+
+    #[test]
+    fn test_hook_received_multiple_events() {
+        let (mut app, _rx) = create_test_app();
+
+        for _ in 0..5 {
+            let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
+            app.handle_session_event(SessionEvent::HookReceived { event });
+        }
+
+        assert_eq!(app.notifications, 5);
+    }
+
+    // === Phase 4: dispatch() async tests ===
+
+    #[tokio::test]
+    async fn test_dispatch_delete_worktree() {
+        let (mut app, mut rx) = create_test_app_with_worktrees(1);
+        let path = app.worktrees[0].path.clone();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::DeleteWorktree { path: path.clone() })
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            app.popup_state.loading,
+            WorktreeLoadingState::Deleting { .. }
+        ));
+
+        // Verify command sent
+        if let Ok(SessionCommand::DeleteWorktreeAsync { path: cmd_path }) = rx.try_recv() {
+            assert_eq!(cmd_path, path);
+        } else {
+            panic!("Expected DeleteWorktreeAsync command");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_pull_worktree() {
+        let (mut app, mut rx) = create_test_app_with_worktrees(1);
+        let path = app.worktrees[0].path.clone();
+        app.state = AppState::WorkspacePopup;
+
+        app.dispatch(AppAction::PullWorktree { path: path.clone() })
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            app.popup_state.loading,
+            WorktreeLoadingState::Pulling { .. }
+        ));
+
+        if let Ok(SessionCommand::PullWorktreeAsync { path: cmd_path }) = rx.try_recv() {
+            assert_eq!(cmd_path, path);
+        } else {
+            panic!("Expected PullWorktreeAsync command");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_close_session_success() {
+        let (mut app, mut rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.sessions
+            .push(create_terminated_session(id, "terminated"));
+        app.terminal_buffers
+            .insert(id, vt100::Parser::new(24, 80, 1000));
+        app.scroll_offsets.insert(id, 5);
+        app.popup_state.session_list.select(Some(0));
+
+        let handle = tokio::spawn(async move {
+            if let Some(SessionCommand::CloseSession {
+                id: cmd_id,
+                response_tx,
+            }) = rx.recv().await
+            {
+                assert_eq!(cmd_id, id);
+                let _ = response_tx.send(Ok(Some(PathBuf::from("/worktree/path"))));
+            }
+        });
+
+        app.dispatch(AppAction::CloseSession { id }).await.unwrap();
+
+        assert!(app.sessions.is_empty());
+        assert!(!app.terminal_buffers.contains_key(&id));
+        assert!(!app.scroll_offsets.contains_key(&id));
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_close_session_adjusts_active_idx() {
+        let (mut app, mut rx) = create_test_app();
+        let id1 = SessionId::new_v4();
+        let id2 = SessionId::new_v4();
+        app.sessions.push(create_terminated_session(id1, "s1"));
+        app.sessions.push(create_terminated_session(id2, "s2"));
+        app.terminal_buffers
+            .insert(id1, vt100::Parser::new(24, 80, 1000));
+        app.terminal_buffers
+            .insert(id2, vt100::Parser::new(24, 80, 1000));
+        app.active_idx = 1; // Second session active
+
+        let handle = tokio::spawn(async move {
+            if let Some(SessionCommand::CloseSession { response_tx, .. }) = rx.recv().await {
+                let _ = response_tx.send(Ok(None));
+            }
+        });
+
+        app.dispatch(AppAction::CloseSession { id: id2 })
+            .await
+            .unwrap(); // Remove active
+
+        assert_eq!(app.active_idx, 0); // Adjusted
+        assert_eq!(app.sessions.len(), 1);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_close_session_error() {
+        let (mut app, mut rx) = create_test_app();
+        let id = SessionId::new_v4();
+        app.sessions.push(create_terminated_session(id, "test"));
+
+        let handle = tokio::spawn(async move {
+            if let Some(SessionCommand::CloseSession { response_tx, .. }) = rx.recv().await {
+                let _ = response_tx.send(Err(SessionError::NotFound { id: id.to_string() }));
+            }
+        });
+
+        app.dispatch(AppAction::CloseSession { id }).await.unwrap();
+
+        assert!(matches!(app.state, AppState::ErrorPopup { .. }));
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_dispatch_close_session_adjusts_popup_selection() {
+        let (mut app, mut rx) = create_test_app();
+        for i in 0..3 {
+            let id = SessionId::new_v4();
+            app.sessions
+                .push(create_terminated_session(id, &format!("s{i}")));
+            app.terminal_buffers
+                .insert(id, vt100::Parser::new(24, 80, 1000));
+        }
+        app.popup_state.session_list.select(Some(2)); // Select last
+        let id_to_close = app.sessions[2].id;
+
+        let handle = tokio::spawn(async move {
+            if let Some(SessionCommand::CloseSession { response_tx, .. }) = rx.recv().await {
+                let _ = response_tx.send(Ok(None));
+            }
+        });
+
+        app.dispatch(AppAction::CloseSession { id: id_to_close })
+            .await
+            .unwrap();
+
+        assert_eq!(app.popup_state.session_list.selected(), Some(1)); // Adjusted
+        handle.await.unwrap();
+    }
+
+    // === Phase 5: Edge case tests ===
+
+    #[tokio::test]
+    async fn test_dispatch_terminate_current_session_no_sessions() {
+        let (mut app, _rx) = create_test_app();
+        // No sessions - should not error
+        app.dispatch(AppAction::TerminateCurrentSession)
+            .await
+            .unwrap();
     }
 }
