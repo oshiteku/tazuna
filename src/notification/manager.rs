@@ -49,11 +49,6 @@ impl NotificationManager {
         }
     }
 
-    /// Set channel for status updates to TUI
-    pub fn set_status_channel(&mut self, tx: mpsc::Sender<NotificationStatus>) {
-        self.status_tx = Some(tx);
-    }
-
     /// Register session name for display
     pub fn register_session(&mut self, id: SessionId, name: String) {
         self.session_names.insert(id, name);
@@ -96,24 +91,6 @@ impl NotificationManager {
         if event.requires_attention() {
             self.status.pending_count += 1;
             self.status.last_attention_event = Some(event);
-            self.send_status_update().await;
-        }
-    }
-
-    /// Clear pending notifications
-    pub async fn clear_pending(&mut self) {
-        self.status.pending_count = 0;
-        self.status.last_attention_event = None;
-        self.send_status_update().await;
-    }
-
-    /// Acknowledge one pending notification
-    pub async fn acknowledge_one(&mut self) {
-        if self.status.pending_count > 0 {
-            self.status.pending_count -= 1;
-            if self.status.pending_count == 0 {
-                self.status.last_attention_event = None;
-            }
             self.send_status_update().await;
         }
     }
@@ -203,60 +180,6 @@ mod tests {
         assert!(manager.status().last_attention_event.is_none());
     }
 
-    #[tokio::test]
-    async fn acknowledge_one_decrements() {
-        let mut manager = NotificationManager::new(test_config());
-        let session_id = test_session_id();
-
-        manager.register_session(session_id, "test".to_string());
-
-        // Add two notifications
-        manager.handle(notification_event(session_id)).await;
-        manager.handle(notification_event(session_id)).await;
-        assert_eq!(manager.status().pending_count, 2);
-
-        // Acknowledge one
-        manager.acknowledge_one().await;
-        assert_eq!(manager.status().pending_count, 1);
-        assert!(manager.status().last_attention_event.is_some());
-
-        // Acknowledge last
-        manager.acknowledge_one().await;
-        assert_eq!(manager.status().pending_count, 0);
-        assert!(manager.status().last_attention_event.is_none());
-    }
-
-    #[tokio::test]
-    async fn clear_pending_resets() {
-        let mut manager = NotificationManager::new(test_config());
-        let session_id = test_session_id();
-
-        manager.register_session(session_id, "test".to_string());
-
-        manager.handle(notification_event(session_id)).await;
-        manager.handle(notification_event(session_id)).await;
-
-        manager.clear_pending().await;
-
-        assert_eq!(manager.status().pending_count, 0);
-        assert!(manager.status().last_attention_event.is_none());
-    }
-
-    #[tokio::test]
-    async fn status_channel_receives_updates() {
-        let (tx, mut rx) = mpsc::channel(16);
-        let mut manager = NotificationManager::new(test_config());
-        manager.set_status_channel(tx);
-
-        let session_id = test_session_id();
-        manager.register_session(session_id, "test".to_string());
-
-        manager.handle(notification_event(session_id)).await;
-
-        let status = rx.recv().await.expect("receive status");
-        assert_eq!(status.pending_count, 1);
-    }
-
     #[test]
     fn register_unregister_session() {
         let mut manager = NotificationManager::new(test_config());
@@ -267,5 +190,33 @@ mod tests {
 
         manager.unregister_session(&session_id);
         assert!(!manager.session_names.contains_key(&session_id));
+    }
+
+    #[test]
+    fn new_with_webhook_enabled() {
+        let config = NotificationConfig {
+            terminal_bell: false,
+            webhook: WebhookConfig {
+                enabled: true,
+                url: "http://example.com/webhook".to_string(),
+            },
+        };
+        let manager = NotificationManager::new(config);
+        // Webhook should be Some when enabled
+        assert!(manager.webhook.is_some());
+    }
+
+    #[test]
+    fn new_with_webhook_disabled() {
+        let config = NotificationConfig {
+            terminal_bell: false,
+            webhook: WebhookConfig {
+                enabled: false,
+                url: String::new(),
+            },
+        };
+        let manager = NotificationManager::new(config);
+        // Webhook should be None when disabled
+        assert!(manager.webhook.is_none());
     }
 }

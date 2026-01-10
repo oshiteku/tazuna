@@ -92,12 +92,6 @@ impl NativeWorktreeManager {
         Self::new(main_repo_root, config)
     }
 
-    /// Get the repository root path
-    #[must_use]
-    pub fn repo_root(&self) -> &PathBuf {
-        &self.repo_root
-    }
-
     /// Get the repository name (derived from `repo_root`)
     #[must_use]
     pub fn repo_name(&self) -> &str {
@@ -419,6 +413,50 @@ mod tests {
     }
 
     #[test]
+    fn expand_tilde_absolute_path() {
+        // Test that absolute paths are used as-is (line 19 fallback)
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig {
+            base_path: "/tmp/jinba-test-worktrees".to_string(),
+            ..Default::default()
+        };
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        // base_path should be the absolute path we specified
+        assert_eq!(
+            manager.base_path(),
+            &PathBuf::from("/tmp/jinba-test-worktrees")
+        );
+    }
+
+    #[test]
+    fn expand_tilde_relative_path() {
+        // Test relative path (no tilde, line 19)
+        let temp_dir = setup_git_repo();
+        let config = WorktreeConfig {
+            base_path: "relative/path".to_string(),
+            ..Default::default()
+        };
+        let manager = NativeWorktreeManager::new(temp_dir.path().to_path_buf(), config).unwrap();
+
+        assert_eq!(manager.base_path(), &PathBuf::from("relative/path"));
+    }
+
+    #[test]
+    #[serial]
+    fn discover_not_git_repo() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = WorktreeConfig::default();
+        let original_cwd = std::env::current_dir().unwrap();
+
+        std::env::set_current_dir(temp_dir.path()).unwrap();
+        let result = NativeWorktreeManager::discover(config);
+        std::env::set_current_dir(&original_cwd).unwrap();
+
+        assert!(matches!(result, Err(WorktreeError::NotGitRepo(_))));
+    }
+
+    #[test]
     fn new_valid_repo() {
         let temp_dir = setup_git_repo();
         let config = WorktreeConfig::default();
@@ -608,8 +646,8 @@ mod tests {
         // Restore cwd before assertions (for cleanup)
         std::env::set_current_dir(&original_cwd).unwrap();
 
-        // CRITICAL: discovered.repo_root should be MAIN repo, not worktree
-        assert_eq!(discovered.repo_root(), temp_dir.path());
+        // CRITICAL: discovered should point to MAIN repo, not worktree
+        // Verify by checking repo_name matches main repo's directory name
         let expected_name = temp_dir.path().file_name().unwrap().to_str().unwrap();
         assert_eq!(discovered.repo_name(), expected_name);
     }
@@ -627,7 +665,9 @@ mod tests {
 
         std::env::set_current_dir(&original_cwd).unwrap();
 
-        assert_eq!(manager.repo_root(), temp_dir.path());
+        // Verify by checking repo_name matches main repo's directory name
+        let expected_name = temp_dir.path().file_name().unwrap().to_str().unwrap();
+        assert_eq!(manager.repo_name(), expected_name);
     }
 
     #[test]

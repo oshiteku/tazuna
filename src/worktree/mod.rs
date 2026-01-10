@@ -125,13 +125,6 @@ pub mod mock {
             self.branch_prefix = prefix.to_string();
             self
         }
-
-        /// Set base path for testing
-        #[must_use]
-        pub fn with_base_path(mut self, base_path: PathBuf) -> Self {
-            self.base_path = base_path;
-            self
-        }
     }
 
     impl WorktreeManager for MockWorktreeManager {
