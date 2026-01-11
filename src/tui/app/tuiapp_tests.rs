@@ -1974,7 +1974,10 @@ mod render_snapshots {
     #[test]
     fn render_notifications_badge() {
         let (mut app, _rx) = create_test_app_with_sessions(1);
-        app.notifications = 5;
+        // Mark 5 different sessions as pending
+        for i in 0..5 {
+            app.mark_pending(&SessionId::from_u128(i));
+        }
         let output = render_app_to_string(&mut app, 80, 24);
         // Verify notification count visible
         assert!(output.contains('5'));
@@ -2119,26 +2122,29 @@ fn test_worktree_deleted_middle_item_selection_stays() {
 
 // HookReceived tests
 #[test]
-fn test_hook_received_notification_increments_count() {
+fn test_hook_received_notification_marks_session_pending() {
     let (mut app, _rx) = create_test_app();
-    app.notifications = 0;
+    assert_eq!(app.pending_count(), 0);
 
     let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
+    let session_id = event.session_id;
     app.handle_session_event(SessionEvent::HookReceived { event });
 
-    assert_eq!(app.notifications, 1);
+    assert!(app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 1);
 }
 
 #[test]
-fn test_hook_received_non_attention_no_increment() {
+fn test_hook_received_non_attention_no_pending() {
     let (mut app, _rx) = create_test_app();
-    app.notifications = 0;
 
     // PreToolUse doesn't require attention
     let event = create_test_hook_event(crate::hooks::HookEventType::PreToolUse, false);
+    let session_id = event.session_id;
     app.handle_session_event(SessionEvent::HookReceived { event });
 
-    assert_eq!(app.notifications, 0);
+    assert!(!app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 0);
 }
 
 #[test]
@@ -2148,21 +2154,106 @@ fn test_hook_received_with_bell_enabled() {
     let mut app = TuiApp::new(cmd_tx, 10, true, vec![]); // bell enabled
 
     let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
+    let session_id = event.session_id;
     app.handle_session_event(SessionEvent::HookReceived { event });
 
-    assert_eq!(app.notifications, 1);
+    assert!(app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 1);
 }
 
 #[test]
-fn test_hook_received_multiple_events() {
+fn test_hook_received_multiple_events_from_different_sessions() {
     let (mut app, _rx) = create_test_app();
 
+    // Each event has a unique session_id (from new_v4())
     for _ in 0..5 {
         let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
         app.handle_session_event(SessionEvent::HookReceived { event });
     }
 
-    assert_eq!(app.notifications, 5);
+    assert_eq!(app.pending_count(), 5);
+}
+
+#[test]
+fn test_hook_received_same_session_idempotent() {
+    let (mut app, _rx) = create_test_app();
+    let session_id = SessionId::new_v4();
+
+    // Multiple events from same session should only count as 1 pending
+    for _ in 0..3 {
+        app.mark_pending(&session_id);
+    }
+
+    assert_eq!(app.pending_count(), 1);
+    assert!(app.is_pending(&session_id));
+}
+
+#[test]
+fn test_output_clears_pending_status() {
+    let (mut app, _rx) = create_test_app_with_sessions(1);
+    let session_id = app.sessions[0].id;
+
+    // Mark session as pending
+    app.mark_pending(&session_id);
+    assert!(app.is_pending(&session_id));
+
+    // Output from session should clear pending
+    app.handle_session_event(SessionEvent::Output {
+        id: session_id,
+        data: b"some output".to_vec(),
+    });
+
+    assert!(!app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 0);
+}
+
+#[test]
+fn test_switch_session_clears_pending_status() {
+    let (mut app, _rx) = create_test_app_with_sessions(2);
+    let session_id_1 = app.sessions[1].id;
+
+    // Start at session 0, mark session 1 as pending
+    app.active_idx = 0;
+    app.mark_pending(&session_id_1);
+    assert!(app.is_pending(&session_id_1));
+
+    // Switch to session 1 should clear its pending status
+    app.switch_session(1);
+
+    assert!(!app.is_pending(&session_id_1));
+    assert_eq!(app.pending_count(), 0);
+}
+
+#[test]
+fn test_next_session_clears_pending_status() {
+    let (mut app, _rx) = create_test_app_with_sessions(2);
+    let session_id_1 = app.sessions[1].id;
+
+    // Start at session 0, mark session 1 as pending
+    app.active_idx = 0;
+    app.mark_pending(&session_id_1);
+
+    // Next session should go to 1 and clear its pending
+    app.next_session();
+
+    assert_eq!(app.active_idx, 1);
+    assert!(!app.is_pending(&session_id_1));
+}
+
+#[test]
+fn test_prev_session_clears_pending_status() {
+    let (mut app, _rx) = create_test_app_with_sessions(2);
+    let session_id_0 = app.sessions[0].id;
+
+    // Start at session 1, mark session 0 as pending
+    app.active_idx = 1;
+    app.mark_pending(&session_id_0);
+
+    // Prev session should go to 0 and clear its pending
+    app.prev_session();
+
+    assert_eq!(app.active_idx, 0);
+    assert!(!app.is_pending(&session_id_0));
 }
 
 // === Phase 4: dispatch() async tests ===

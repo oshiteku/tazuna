@@ -227,12 +227,22 @@ impl TuiApp {
     pub(super) fn switch_session(&mut self, idx: usize) {
         if idx < self.sessions.len() {
             self.active_idx = idx;
+            // Clear pending when user switches to a session (attending to it)
+            let session_id = self.sessions.get(idx).map(|s| s.id);
+            if let Some(id) = session_id {
+                self.clear_pending(&id);
+            }
         }
     }
 
     pub(super) fn next_session(&mut self) {
         if !self.sessions.is_empty() {
             self.active_idx = (self.active_idx + 1) % self.sessions.len();
+            // Clear pending for newly active session
+            let session_id = self.sessions.get(self.active_idx).map(|s| s.id);
+            if let Some(id) = session_id {
+                self.clear_pending(&id);
+            }
         }
     }
 
@@ -243,6 +253,11 @@ impl TuiApp {
             } else {
                 self.active_idx - 1
             };
+            // Clear pending for newly active session
+            let session_id = self.sessions.get(self.active_idx).map(|s| s.id);
+            if let Some(id) = session_id {
+                self.clear_pending(&id);
+            }
         }
     }
 
@@ -334,6 +349,9 @@ impl TuiApp {
     }
 
     fn handle_output(&mut self, id: SessionId, data: &[u8]) {
+        // Clear pending status when session produces output (user action resolved)
+        self.clear_pending(&id);
+
         if let Some(parser) = self.terminal_buffers.get_mut(&id) {
             parser.process(data);
         }
@@ -417,7 +435,7 @@ impl TuiApp {
 
     fn handle_hook_received(&mut self, event: &crate::hooks::HookEvent) {
         if event.requires_attention() {
-            self.notifications += 1;
+            self.mark_pending(&event.session_id);
             if self.terminal_bell
                 && let Err(e) = TerminalBell::ring()
             {

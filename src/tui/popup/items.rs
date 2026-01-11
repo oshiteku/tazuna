@@ -116,6 +116,8 @@ pub struct SessionItem {
     pub status: StatusIndicator,
     /// Branch name (if associated with a worktree)
     pub branch: Option<String>,
+    /// Whether session has pending attention (awaiting user action)
+    pub is_pending: bool,
 }
 
 impl SessionItem {
@@ -126,6 +128,7 @@ impl SessionItem {
             name: name.into(),
             status,
             branch: None,
+            is_pending: false,
         }
     }
 
@@ -133,6 +136,13 @@ impl SessionItem {
     #[must_use]
     pub fn branch(mut self, branch: Option<String>) -> Self {
         self.branch = branch;
+        self
+    }
+
+    /// Set pending status
+    #[must_use]
+    pub fn pending(mut self, is_pending: bool) -> Self {
+        self.is_pending = is_pending;
         self
     }
 }
@@ -260,5 +270,19 @@ mod tests {
 
         assert_eq!(item.name, "my-session");
         assert_eq!(item.branch, None);
+    }
+
+    #[test]
+    fn test_session_item_pending() {
+        let item = SessionItem::new("my-session", StatusIndicator::Running).pending(true);
+
+        assert!(item.is_pending);
+    }
+
+    #[test]
+    fn test_session_item_not_pending_by_default() {
+        let item = SessionItem::new("my-session", StatusIndicator::Running);
+
+        assert!(!item.is_pending);
     }
 }

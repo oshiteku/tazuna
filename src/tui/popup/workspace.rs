@@ -109,6 +109,10 @@ impl<'a> WorkspacePopup<'a> {
                         Style::default().fg(Color::Gray),
                     ));
                 }
+                // Pending indicator for sessions awaiting user attention
+                if session.is_pending {
+                    spans.push(Span::styled(" [!]", Style::default().fg(Color::Red)));
+                }
                 ListItem::new(Line::from(spans))
             })
             .collect();
@@ -354,6 +358,30 @@ mod tests {
         assert!(output.contains("feature/test"));
         assert!(output.contains("session-2"));
         assert!(output.contains("bugfix/issue"));
+    }
+
+    #[test]
+    fn workspace_popup_renders_pending_indicator() {
+        let sessions = vec![
+            SessionItem::new("session-1", StatusIndicator::Running).pending(true),
+            SessionItem::new("session-2", StatusIndicator::Running).pending(false),
+        ];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(&sessions, &worktrees, &[], "", 0, PopupSection::Sessions);
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        // First session has pending indicator
+        assert!(
+            output.contains("[!]"),
+            "Expected [!] indicator for pending session"
+        );
+        // Verify it only appears once (only session-1 is pending)
+        assert_eq!(output.matches("[!]").count(), 1);
     }
 
     #[test]

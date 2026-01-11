@@ -57,7 +57,7 @@ impl TuiApp {
 
     fn render_status_bar(&self, frame: &mut Frame, area: ratatui::layout::Rect) {
         let mut status_bar = StatusBar::new(self.sessions.len(), self.max_sessions)
-            .notifications(self.notifications);
+            .notifications(self.pending_count());
         if let Some(session) = self.sessions.get(self.active_idx) {
             status_bar = status_bar.active_session(&session.name);
             if let Some(branch) = &session.branch {
@@ -118,7 +118,9 @@ impl TuiApp {
             .sessions
             .iter()
             .map(|s| {
-                SessionItem::new(&s.name, StatusIndicator::from(&s.status)).branch(s.branch.clone())
+                SessionItem::new(&s.name, StatusIndicator::from(&s.status))
+                    .branch(s.branch.clone())
+                    .pending(self.is_pending(&s.id))
             })
             .collect();
         let issues: Vec<_> = self

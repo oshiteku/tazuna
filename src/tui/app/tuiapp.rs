@@ -2,7 +2,7 @@
 //!
 //! Main application struct, event loop, input handling, and rendering.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Stdout;
 
 use ratatui::{Terminal, backend::CrosstermBackend};
@@ -42,8 +42,8 @@ pub struct TuiApp {
     pub(super) issues: Vec<IssueItem>,
     /// Confirm quit popup state
     pub(super) quit_selected_yes: bool,
-    /// Notification count (placeholder for hooks integration)
-    pub(super) notifications: usize,
+    /// Sessions with pending attention (awaiting user action)
+    pub(super) pending_sessions: HashSet<SessionId>,
     /// Terminal bell enabled
     pub(super) terminal_bell: bool,
     /// Default arguments for Claude Code
@@ -85,7 +85,7 @@ impl TuiApp {
             worktrees: Vec::new(),
             issues: Vec::new(),
             quit_selected_yes: false,
-            notifications: 0,
+            pending_sessions: HashSet::new(),
             terminal_bell,
             default_args,
             scroll_offsets: HashMap::new(),
@@ -129,6 +129,28 @@ impl TuiApp {
         for parser in self.terminal_buffers.values_mut() {
             parser.set_size(rows, cols);
         }
+    }
+
+    /// Mark a session as pending attention
+    pub fn mark_pending(&mut self, id: &SessionId) {
+        self.pending_sessions.insert(*id);
+    }
+
+    /// Clear pending status for a session
+    pub fn clear_pending(&mut self, id: &SessionId) {
+        self.pending_sessions.remove(id);
+    }
+
+    /// Get the count of pending sessions
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.pending_sessions.len()
+    }
+
+    /// Check if a session has pending attention
+    #[must_use]
+    pub fn is_pending(&self, id: &SessionId) -> bool {
+        self.pending_sessions.contains(id)
     }
 
     /// Dispatch action
