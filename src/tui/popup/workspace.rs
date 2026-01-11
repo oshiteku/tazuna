@@ -120,12 +120,14 @@ impl<'a> WorkspacePopup<'a> {
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(border_color)),
             )
-            .highlight_style(
+            .highlight_style(if is_focused {
                 Style::default()
                     .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            })
+            .highlight_symbol(if is_focused { "> " } else { "  " });
 
         StatefulWidget::render(list, area, buf, state);
     }
@@ -176,12 +178,14 @@ impl<'a> WorkspacePopup<'a> {
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(border_color)),
             )
-            .highlight_style(
+            .highlight_style(if is_focused {
                 Style::default()
                     .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            })
+            .highlight_symbol(if is_focused { "> " } else { "  " });
 
         StatefulWidget::render(list, area, buf, state);
     }
@@ -222,12 +226,14 @@ impl<'a> WorkspacePopup<'a> {
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(border_color)),
             )
-            .highlight_style(
+            .highlight_style(if is_focused {
                 Style::default()
                     .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            })
+            .highlight_symbol(if is_focused { "> " } else { "  " });
 
         StatefulWidget::render(list, area, buf, state);
     }
@@ -539,5 +545,178 @@ mod tests {
         let output = buffer_to_text(&buf);
         assert!(output.contains("#42"));
         assert!(output.contains("No labels issue"));
+    }
+
+    // Focus-aware highlight tests
+    #[test]
+    fn sessions_focused_shows_highlight_symbol() {
+        let sessions = vec![SessionItem::new("test-session", StatusIndicator::Running)];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &[],
+            "",
+            0,
+            PopupSection::Sessions, // Sessions focused
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.session_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        // Focused section should show highlight symbol "> "
+        assert!(
+            output.contains("> "),
+            "Expected highlight symbol when sessions focused"
+        );
+    }
+
+    #[test]
+    fn sessions_unfocused_hides_highlight_symbol() {
+        let sessions = vec![SessionItem::new("test-session", StatusIndicator::Running)];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &[],
+            "",
+            0,
+            PopupSection::Worktrees, // Sessions NOT focused
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.session_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        // Count "> " occurrences - should not appear in sessions area when unfocused
+        let output = buffer_to_text(&buf);
+        // When sessions unfocused, should show "  " (2 spaces) instead of "> "
+        // The session name should appear without "> " prefix
+        assert!(
+            !output.contains("> ●") && !output.contains("> ✗"),
+            "Unfocused sessions should not show highlight symbol"
+        );
+    }
+
+    #[test]
+    fn worktrees_focused_shows_highlight_symbol() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees = vec![WorktreeItem::new(
+            "feature/test",
+            PathBuf::from("/worktrees/abc12345"),
+            GitWorktreeStatus::default(),
+        )];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &[],
+            "",
+            0,
+            PopupSection::Worktrees, // Worktrees focused
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.worktree_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        assert!(
+            output.contains("> "),
+            "Expected highlight symbol when worktrees focused"
+        );
+    }
+
+    #[test]
+    fn worktrees_unfocused_hides_highlight_symbol() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees = vec![WorktreeItem::new(
+            "feature/test",
+            PathBuf::from("/worktrees/abc12345"),
+            GitWorktreeStatus::default(),
+        )];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &[],
+            "",
+            0,
+            PopupSection::Sessions, // Worktrees NOT focused
+        );
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.worktree_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        // When worktrees unfocused, should not show "> ◆"
+        assert!(
+            !output.contains("> ◆"),
+            "Unfocused worktrees should not show highlight symbol"
+        );
+    }
+
+    #[test]
+    fn issues_focused_shows_highlight_symbol() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![IssueItem::new(1, "Test issue", "bug")];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &issues,
+            "",
+            0,
+            PopupSection::Issues, // Issues focused
+        );
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.issue_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        assert!(
+            output.contains("> "),
+            "Expected highlight symbol when issues focused"
+        );
+    }
+
+    #[test]
+    fn issues_unfocused_hides_highlight_symbol() {
+        let sessions: Vec<SessionItem> = vec![];
+        let worktrees: Vec<WorktreeItem> = vec![];
+        let issues = vec![IssueItem::new(1, "Test issue", "bug")];
+        let popup = WorkspacePopup::new(
+            &sessions,
+            &worktrees,
+            &issues,
+            "",
+            0,
+            PopupSection::BranchInput, // Issues NOT focused
+        );
+        let area = Rect::new(0, 0, 80, 25);
+        let mut buf = Buffer::empty(area);
+        let mut state = WorkspacePopupState::new();
+        state.issue_list.select(Some(0));
+
+        popup.render(area, &mut buf, &mut state);
+
+        let output = buffer_to_text(&buf);
+        // When issues unfocused, should not show "> #"
+        assert!(
+            !output.contains("> #"),
+            "Unfocused issues should not show highlight symbol"
+        );
     }
 }
