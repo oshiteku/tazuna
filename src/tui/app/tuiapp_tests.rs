@@ -2402,6 +2402,32 @@ async fn test_dispatch_close_session_success() {
 }
 
 #[tokio::test]
+async fn test_dispatch_close_session_clears_pending_status() {
+    let (mut app, mut rx) = create_test_app();
+    let id = SessionId::new_v4();
+    app.sessions
+        .push(create_terminated_session(id, "terminated"));
+    app.terminal_buffers
+        .insert(id, vt100::Parser::new(24, 80, 1000));
+    // Mark session as pending
+    app.pending_sessions.insert(id);
+    assert!(app.is_pending(&id));
+
+    let handle = tokio::spawn(async move {
+        if let Some(SessionCommand::CloseSession { response_tx, .. }) = rx.recv().await {
+            let _ = response_tx.send(Ok(None));
+        }
+    });
+
+    app.dispatch(AppAction::CloseSession { id }).await.unwrap();
+
+    // Pending status should be cleared
+    assert!(!app.is_pending(&id));
+    assert_eq!(app.pending_count(), 0);
+    handle.await.unwrap();
+}
+
+#[tokio::test]
 async fn test_dispatch_close_session_adjusts_active_idx() {
     let (mut app, mut rx) = create_test_app();
     let id1 = SessionId::new_v4();

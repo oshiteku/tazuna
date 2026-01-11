@@ -166,6 +166,7 @@ impl TuiApp {
                 self.sessions.retain(|s| s.id != id);
                 self.terminal_buffers.remove(&id);
                 self.scroll_offsets.remove(&id);
+                self.pending_sessions.remove(&id);
 
                 // Adjust active_idx if needed
                 if self.active_idx >= self.sessions.len() && !self.sessions.is_empty() {
