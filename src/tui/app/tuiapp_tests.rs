@@ -2189,7 +2189,7 @@ fn test_hook_received_same_session_idempotent() {
 }
 
 #[test]
-fn test_output_clears_pending_status() {
+fn test_output_does_not_clear_pending_status() {
     let (mut app, _rx) = create_test_app_with_sessions(1);
     let session_id = app.sessions[0].id;
 
@@ -2197,18 +2197,18 @@ fn test_output_clears_pending_status() {
     app.mark_pending(&session_id);
     assert!(app.is_pending(&session_id));
 
-    // Output from session should clear pending
+    // Output from session should NOT clear pending (only user input clears)
     app.handle_session_event(SessionEvent::Output {
         id: session_id,
         data: b"some output".to_vec(),
     });
 
-    assert!(!app.is_pending(&session_id));
-    assert_eq!(app.pending_count(), 0);
+    assert!(app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 1);
 }
 
 #[test]
-fn test_switch_session_clears_pending_status() {
+fn test_switch_session_does_not_clear_pending_status() {
     let (mut app, _rx) = create_test_app_with_sessions(2);
     let session_id_1 = app.sessions[1].id;
 
@@ -2217,15 +2217,15 @@ fn test_switch_session_clears_pending_status() {
     app.mark_pending(&session_id_1);
     assert!(app.is_pending(&session_id_1));
 
-    // Switch to session 1 should clear its pending status
+    // Switch to session 1 should NOT clear its pending status (only Enter clears)
     app.switch_session(1);
 
-    assert!(!app.is_pending(&session_id_1));
-    assert_eq!(app.pending_count(), 0);
+    assert!(app.is_pending(&session_id_1));
+    assert_eq!(app.pending_count(), 1);
 }
 
 #[test]
-fn test_next_session_clears_pending_status() {
+fn test_next_session_does_not_clear_pending_status() {
     let (mut app, _rx) = create_test_app_with_sessions(2);
     let session_id_1 = app.sessions[1].id;
 
@@ -2233,15 +2233,15 @@ fn test_next_session_clears_pending_status() {
     app.active_idx = 0;
     app.mark_pending(&session_id_1);
 
-    // Next session should go to 1 and clear its pending
+    // Next session should go to 1 but NOT clear its pending (only Enter clears)
     app.next_session();
 
     assert_eq!(app.active_idx, 1);
-    assert!(!app.is_pending(&session_id_1));
+    assert!(app.is_pending(&session_id_1));
 }
 
 #[test]
-fn test_prev_session_clears_pending_status() {
+fn test_prev_session_does_not_clear_pending_status() {
     let (mut app, _rx) = create_test_app_with_sessions(2);
     let session_id_0 = app.sessions[0].id;
 
@@ -2249,11 +2249,79 @@ fn test_prev_session_clears_pending_status() {
     app.active_idx = 1;
     app.mark_pending(&session_id_0);
 
-    // Prev session should go to 0 and clear its pending
+    // Prev session should go to 0 but NOT clear its pending (only Enter clears)
     app.prev_session();
 
     assert_eq!(app.active_idx, 0);
+    assert!(app.is_pending(&session_id_0));
+}
+
+#[tokio::test]
+async fn test_send_input_with_enter_clears_pending() {
+    let (mut app, _rx) = create_test_app_with_sessions(1);
+    let session_id = app.sessions[0].id;
+
+    // Mark session as pending
+    app.mark_pending(&session_id);
+    assert!(app.is_pending(&session_id));
+
+    // Send input with Enter (\r) should clear pending for active session
+    app.send_input(b"hello\r").await;
+
+    assert!(!app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 0);
+}
+
+#[tokio::test]
+async fn test_send_input_with_newline_clears_pending() {
+    let (mut app, _rx) = create_test_app_with_sessions(1);
+    let session_id = app.sessions[0].id;
+
+    // Mark session as pending
+    app.mark_pending(&session_id);
+    assert!(app.is_pending(&session_id));
+
+    // Send input with newline (\n) should clear pending for active session
+    app.send_input(b"hello\n").await;
+
+    assert!(!app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 0);
+}
+
+#[tokio::test]
+async fn test_send_input_without_newline_does_not_clear_pending() {
+    let (mut app, _rx) = create_test_app_with_sessions(1);
+    let session_id = app.sessions[0].id;
+
+    // Mark session as pending
+    app.mark_pending(&session_id);
+    assert!(app.is_pending(&session_id));
+
+    // Send input without Enter/newline should NOT clear pending
+    app.send_input(b"hello").await;
+
+    assert!(app.is_pending(&session_id));
+    assert_eq!(app.pending_count(), 1);
+}
+
+#[tokio::test]
+async fn test_send_input_clears_pending_only_for_active_session() {
+    let (mut app, _rx) = create_test_app_with_sessions(2);
+    let session_id_0 = app.sessions[0].id;
+    let session_id_1 = app.sessions[1].id;
+
+    // Start at session 0, mark both as pending
+    app.active_idx = 0;
+    app.mark_pending(&session_id_0);
+    app.mark_pending(&session_id_1);
+    assert_eq!(app.pending_count(), 2);
+
+    // Send Enter on session 0 should only clear session 0's pending
+    app.send_input(b"\r").await;
+
     assert!(!app.is_pending(&session_id_0));
+    assert!(app.is_pending(&session_id_1));
+    assert_eq!(app.pending_count(), 1);
 }
 
 // === Phase 4: dispatch() async tests ===

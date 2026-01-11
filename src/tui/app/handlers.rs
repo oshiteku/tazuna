@@ -227,22 +227,14 @@ impl TuiApp {
     pub(super) fn switch_session(&mut self, idx: usize) {
         if idx < self.sessions.len() {
             self.active_idx = idx;
-            // Clear pending when user switches to a session (attending to it)
-            let session_id = self.sessions.get(idx).map(|s| s.id);
-            if let Some(id) = session_id {
-                self.clear_pending(&id);
-            }
+            // Note: pending status is NOT cleared on switch; only cleared when user presses Enter
         }
     }
 
     pub(super) fn next_session(&mut self) {
         if !self.sessions.is_empty() {
             self.active_idx = (self.active_idx + 1) % self.sessions.len();
-            // Clear pending for newly active session
-            let session_id = self.sessions.get(self.active_idx).map(|s| s.id);
-            if let Some(id) = session_id {
-                self.clear_pending(&id);
-            }
+            // Note: pending status is NOT cleared on next; only cleared when user presses Enter
         }
     }
 
@@ -253,23 +245,27 @@ impl TuiApp {
             } else {
                 self.active_idx - 1
             };
-            // Clear pending for newly active session
-            let session_id = self.sessions.get(self.active_idx).map(|s| s.id);
-            if let Some(id) = session_id {
-                self.clear_pending(&id);
-            }
+            // Note: pending status is NOT cleared on prev; only cleared when user presses Enter
         }
     }
 
     pub(super) async fn send_input(&mut self, data: &[u8]) {
-        if let Some(session) = self.sessions.get(self.active_idx)
-            && let Err(e) = self
-                .cmd_tx
-                .send(SessionCommand::SendInput {
-                    id: session.id,
-                    data: data.to_vec(),
-                })
-                .await
+        let Some(session_id) = self.sessions.get(self.active_idx).map(|s| s.id) else {
+            return;
+        };
+
+        // Clear pending status when user presses Enter (submitting response)
+        if data.contains(&b'\r') || data.contains(&b'\n') {
+            self.clear_pending(&session_id);
+        }
+
+        if let Err(e) = self
+            .cmd_tx
+            .send(SessionCommand::SendInput {
+                id: session_id,
+                data: data.to_vec(),
+            })
+            .await
         {
             tracing::error!("Failed to send input: {e}");
         }
@@ -349,9 +345,7 @@ impl TuiApp {
     }
 
     fn handle_output(&mut self, id: SessionId, data: &[u8]) {
-        // Clear pending status when session produces output (user action resolved)
-        self.clear_pending(&id);
-
+        // Note: pending status is NOT cleared on output; only cleared when user presses Enter
         if let Some(parser) = self.terminal_buffers.get_mut(&id) {
             parser.process(data);
         }
