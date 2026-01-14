@@ -297,8 +297,11 @@ impl TuiApp {
             SessionEvent::Terminated { id, exit_code } => self.handle_terminated(id, exit_code),
             SessionEvent::Error { id, error } => tracing::error!("Session {id} error: {error}"),
             // Worktree operations
-            SessionEvent::WorktreesRefreshed { worktrees } => {
-                self.handle_worktrees_refreshed(worktrees);
+            SessionEvent::WorktreesRefreshed {
+                worktrees,
+                fetch_pending,
+            } => {
+                self.handle_worktrees_refreshed(worktrees, fetch_pending);
             }
             SessionEvent::WorktreeDeleted { path, result } => {
                 self.handle_worktree_deleted(&path, result);
@@ -390,12 +393,19 @@ impl TuiApp {
 
     // === Worktree event handlers ===
 
-    fn handle_worktrees_refreshed(&mut self, worktrees: Vec<crate::worktree::WorktreeInfo>) {
+    fn handle_worktrees_refreshed(
+        &mut self,
+        worktrees: Vec<crate::worktree::WorktreeInfo>,
+        fetch_pending: bool,
+    ) {
         self.worktrees = worktrees
             .into_iter()
             .map(|info| WorktreeItem::new(info.branch, info.path, info.status))
             .collect();
-        self.popup_state.loading = LoadingOperation::Idle;
+        // Only clear loading when fetch is complete
+        if !fetch_pending {
+            self.popup_state.loading = LoadingOperation::Idle;
+        }
         if !self.worktrees.is_empty() && self.popup_state.worktree_list.selected().is_none() {
             self.popup_state.worktree_list.select(Some(0));
         }

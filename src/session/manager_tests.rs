@@ -1423,14 +1423,22 @@ async fn refresh_worktrees_async_sends_event() {
         .await
         .expect("send failed");
 
-    // Wait for WorktreesRefreshed event
+    // Wait for final WorktreesRefreshed event (fetch_pending: false)
     let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
+        let mut last_worktrees = None;
         while let Some(event) = event_rx.recv().await {
-            if let SessionEvent::WorktreesRefreshed { worktrees } = event {
-                return Some(worktrees);
+            if let SessionEvent::WorktreesRefreshed {
+                worktrees,
+                fetch_pending,
+            } = event
+            {
+                last_worktrees = Some(worktrees);
+                if !fetch_pending {
+                    break;
+                }
             }
         }
-        None
+        last_worktrees
     })
     .await;
 
@@ -1453,10 +1461,10 @@ async fn refresh_worktrees_async_no_manager() {
         .await
         .expect("send failed");
 
-    // Should receive empty worktrees
+    // Should receive empty worktrees (no fetch_pending since no manager)
     let timeout = tokio::time::timeout(tokio::time::Duration::from_millis(500), async {
         while let Some(event) = event_rx.recv().await {
-            if let SessionEvent::WorktreesRefreshed { worktrees } = event {
+            if let SessionEvent::WorktreesRefreshed { worktrees, .. } = event {
                 return Some(worktrees);
             }
         }
