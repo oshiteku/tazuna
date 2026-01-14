@@ -7,7 +7,7 @@ use std::process::Command;
 use crate::config::{PullStrategy, WorktreeConfig};
 use crate::error::WorktreeError;
 
-use super::{GitWorktreeStatus, WorktreeInfo, WorktreeManager};
+use super::{GitWorktreeStatus, RemoteUrlParts, WorktreeInfo, WorktreeManager, parse_remote_url};
 
 /// Expand tilde in path string
 fn expand_tilde(path: &str) -> PathBuf {
@@ -26,6 +26,8 @@ pub struct NativeWorktreeManager {
     repo_name: String,
     base_path: PathBuf,
     config: WorktreeConfig,
+    /// Parsed remote URL for hierarchical path generation
+    remote_parts: Option<RemoteUrlParts>,
 }
 
 impl NativeWorktreeManager {
@@ -44,11 +46,20 @@ impl NativeWorktreeManager {
             return Err(WorktreeError::NotGitRepo(repo_root));
         }
 
-        let repo_name = repo_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
+        // Fetch and parse remote URL for hierarchical paths
+        let remote_parts = Self::fetch_remote_url(&repo_root).ok().flatten();
+
+        // Derive repo_name: prefer remote_parts.repo, fallback to directory name
+        let repo_name = remote_parts.as_ref().map_or_else(
+            || {
+                repo_root
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown")
+                    .to_string()
+            },
+            |p| p.repo.clone(),
+        );
 
         let base_path = expand_tilde(&config.base_path);
 
@@ -57,7 +68,24 @@ impl NativeWorktreeManager {
             repo_name,
             base_path,
             config,
+            remote_parts,
         })
+    }
+
+    /// Fetch the remote origin URL from the repository
+    fn fetch_remote_url(repo_root: &Path) -> Result<Option<RemoteUrlParts>, std::io::Error> {
+        let output = Command::new("git")
+            .args(["remote", "get-url", "origin"])
+            .current_dir(repo_root)
+            .output()?;
+
+        if !output.status.success() {
+            // No remote configured or other error
+            return Ok(None);
+        }
+
+        let url = String::from_utf8_lossy(&output.stdout);
+        Ok(parse_remote_url(url.trim()))
     }
 
     /// Discover the main repository root from the current directory
@@ -125,13 +153,25 @@ impl WorktreeManager for NativeWorktreeManager {
         &self,
         branch_name: Option<&str>,
     ) -> Result<(PathBuf, String), WorktreeError> {
-        // Generate unique directory name
+        // Generate unique ID for auto-generated branch names
         let dir_id = uuid::Uuid::new_v4().to_string();
-        let worktree_path = self.base_path.join(&self.repo_name).join(&dir_id);
         let branch = branch_name.map_or_else(
             || format!("{}{}", self.config.branch_prefix, dir_id),
             String::from,
         );
+
+        // Generate worktree path:
+        // - With remote: {base_path}/{domain}/{user}/{repo}/{branch}
+        // - Without remote: {base_path}/{repo_name}/{branch}
+        let worktree_path = if let Some(ref parts) = self.remote_parts {
+            self.base_path
+                .join(&parts.domain)
+                .join(&parts.user)
+                .join(&parts.repo)
+                .join(&branch)
+        } else {
+            self.base_path.join(&self.repo_name).join(&branch)
+        };
 
         // Ensure parent directory exists
         let parent = worktree_path
@@ -139,7 +179,7 @@ impl WorktreeManager for NativeWorktreeManager {
             .ok_or_else(|| WorktreeError::InvalidPath(worktree_path.clone()))?;
         fs::create_dir_all(parent)?;
 
-        // Check if worktree already exists (unlikely with UUID)
+        // Check if worktree path already exists
         if worktree_path.exists() {
             return Err(WorktreeError::WorktreeExists {
                 path: worktree_path,
@@ -458,7 +498,7 @@ mod tests {
 
         assert!(path.exists());
         assert!(path.join(".git").exists()); // worktree marker
-        // Path should be under base_path/repo_name/uuid
+        // Path should be under base_path/repo_name/branch (fallback for local repos)
         assert!(path.starts_with(manager.base_path().join(manager.repo_name())));
         // Branch should have prefix + uuid
         assert!(branch.starts_with("tazuna/"));
@@ -493,8 +533,13 @@ mod tests {
         let _ = manager.create_worktree(Some("feature/test")).unwrap();
 
         // Try to create second worktree with same branch name
+        // With branch-based paths, this returns WorktreeExists (path collision)
+        // rather than BranchExists (git error) since path check happens first
         let result = manager.create_worktree(Some("feature/test"));
-        assert!(matches!(result, Err(WorktreeError::BranchExists(_))));
+        assert!(matches!(
+            result,
+            Err(WorktreeError::BranchExists(_) | WorktreeError::WorktreeExists { .. })
+        ));
     }
 
     #[test]
