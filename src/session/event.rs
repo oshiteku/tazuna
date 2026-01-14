@@ -47,10 +47,12 @@ pub enum SessionEvent {
         /// Error message
         error: String,
     },
-    /// Worktrees refreshed (async fetch completed)
+    /// Worktrees refreshed (async operation completed/in-progress)
     WorktreesRefreshed {
         /// Updated worktree list
         worktrees: Vec<crate::worktree::WorktreeInfo>,
+        /// True if git fetch is still pending (more updates coming)
+        fetch_pending: bool,
     },
     /// Worktree deleted (async delete completed)
     WorktreeDeleted {

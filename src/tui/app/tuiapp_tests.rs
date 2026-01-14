@@ -2008,7 +2008,10 @@ fn test_worktrees_refreshed_updates_list() {
         },
     ];
 
-    app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees });
+    app.handle_session_event(SessionEvent::WorktreesRefreshed {
+        worktrees,
+        fetch_pending: false,
+    });
 
     assert_eq!(app.worktrees.len(), 2);
     assert_eq!(app.popup_state.loading, LoadingOperation::Idle);
@@ -2033,7 +2036,10 @@ fn test_worktrees_refreshed_preserves_selection_when_valid() {
         },
     ];
 
-    app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees });
+    app.handle_session_event(SessionEvent::WorktreesRefreshed {
+        worktrees,
+        fetch_pending: false,
+    });
 
     // Selection at 1 remains valid (2 items, index 1 valid)
     assert_eq!(app.popup_state.worktree_list.selected(), Some(1));
@@ -2044,7 +2050,10 @@ fn test_worktrees_refreshed_empty_list() {
     let (mut app, _rx) = create_test_app();
     app.popup_state.worktree_list.select(Some(0));
 
-    app.handle_session_event(SessionEvent::WorktreesRefreshed { worktrees: vec![] });
+    app.handle_session_event(SessionEvent::WorktreesRefreshed {
+        worktrees: vec![],
+        fetch_pending: false,
+    });
 
     assert!(app.worktrees.is_empty());
     // Selection should remain (no auto-clear in current impl)

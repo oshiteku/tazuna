@@ -276,43 +276,85 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
         wt.get_status(path).map_err(SessionError::Worktree)
     }
 
-    /// Refresh worktrees async: fetch once, then update status
+    /// Refresh worktrees async: show status immediately, fetch in background
     ///
-    /// Spawns blocking I/O (git fetch) in separate thread to avoid blocking
-    /// the manager run loop. This allows parallel execution with other async
-    /// operations like `FetchIssuesAsync`.
+    /// Two-phase approach:
+    /// - Phase 1: List worktrees and get status (no network) → emit immediately
+    /// - Phase 2: Fetch then re-get status → emit updated status
+    ///
+    /// Spawns blocking I/O in separate thread to avoid blocking the manager
+    /// run loop. This allows parallel execution with other async operations.
     fn handle_refresh_worktrees_async(&self) {
         let worktree = self.worktree.clone();
         let event_tx = self.event_tx.clone();
 
         tokio::spawn(async move {
-            let updated = tokio::task::spawn_blocking(move || {
-                let Some(wt) = worktree else {
-                    return Vec::new();
-                };
-                let worktrees = wt.list_worktrees().unwrap_or_default();
-
-                // Fetch ONCE (all worktrees share same .git)
-                if let Some(first) = worktrees.first() {
-                    let _ = wt.git_fetch(&first.path);
-                }
-
-                // Get updated status for each worktree
-                worktrees
-                    .into_iter()
-                    .map(|mut info| {
-                        if let Ok(status) = wt.get_status(&info.path) {
-                            info.status = status;
-                        }
-                        info
+            let Some(wt) = worktree else {
+                let _ = event_tx
+                    .send(SessionEvent::WorktreesRefreshed {
+                        worktrees: Vec::new(),
+                        fetch_pending: false,
                     })
-                    .collect()
+                    .await;
+                return;
+            };
+
+            // Phase 1: Immediate status (no fetch)
+            let initial = tokio::task::spawn_blocking({
+                let wt = wt.clone();
+                move || {
+                    wt.list_worktrees()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|mut info| {
+                            if let Ok(status) = wt.get_status(&info.path) {
+                                info.status = status;
+                            }
+                            info
+                        })
+                        .collect::<Vec<_>>()
+                }
             })
             .await
             .unwrap_or_default();
 
+            // Emit Phase 1 result immediately (fetch still pending)
             let _ = event_tx
-                .send(SessionEvent::WorktreesRefreshed { worktrees: updated })
+                .send(SessionEvent::WorktreesRefreshed {
+                    worktrees: initial.clone(),
+                    fetch_pending: true,
+                })
+                .await;
+
+            // Phase 2: Fetch then update status
+            let updated = tokio::task::spawn_blocking({
+                let wt = wt.clone();
+                move || {
+                    // Fetch once (shared .git)
+                    if let Some(first) = initial.first() {
+                        let _ = wt.git_fetch(&first.path);
+                    }
+                    // Re-get status after fetch
+                    initial
+                        .into_iter()
+                        .map(|mut info| {
+                            if let Ok(status) = wt.get_status(&info.path) {
+                                info.status = status;
+                            }
+                            info
+                        })
+                        .collect()
+                }
+            })
+            .await
+            .unwrap_or_default();
+
+            // Emit Phase 2 result (fetch complete)
+            let _ = event_tx
+                .send(SessionEvent::WorktreesRefreshed {
+                    worktrees: updated,
+                    fetch_pending: false,
+                })
                 .await;
         });
     }
