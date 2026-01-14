@@ -3,6 +3,9 @@
 //! Provides worktree management for isolating Claude Code sessions.
 
 mod native;
+mod remote_url;
+
+pub use remote_url::{RemoteUrlParts, parse_remote_url};
 
 pub use native::NativeWorktreeManager;
 
@@ -141,16 +144,18 @@ pub mod mock {
                 .lock()
                 .map_err(|_| WorktreeError::GitFailed("lock poisoned".into()))?;
 
-            // Generate unique directory name
+            // Generate branch name first (with UUID for auto-generated branches)
             let dir_id = uuid::Uuid::new_v4().to_string();
-            let path = self.base_path.join(&self.repo_name).join(&dir_id);
+            let branch = branch_name
+                .map_or_else(|| format!("{}{}", self.branch_prefix, dir_id), String::from);
 
+            // Use branch-based path structure: base_path/repo_name/branch
+            let path = self.base_path.join(&self.repo_name).join(&branch);
+
+            // Check for path collision (same branch = same path)
             if worktrees.contains_key(&path) {
                 return Err(WorktreeError::WorktreeExists { path });
             }
-
-            let branch = branch_name
-                .map_or_else(|| format!("{}{}", self.branch_prefix, dir_id), String::from);
 
             worktrees.insert(
                 path.clone(),
@@ -277,7 +282,7 @@ mod tests {
     fn mock_create_worktree_success() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let (path, branch) = manager.create_worktree(None).unwrap();
-        // Path should be under base_path/repo_name/uuid
+        // Path should be under base_path/repo_name/branch
         assert!(path.starts_with("/tmp/tazuna/worktrees/repo/"));
         assert!(branch.starts_with("tazuna/"));
     }
