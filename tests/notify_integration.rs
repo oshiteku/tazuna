@@ -1,4 +1,4 @@
-//! Integration tests for `jinba notify` subcommand.
+//! Integration tests for `tazuna notify` subcommand.
 //!
 //! Tests the full flow: stdin JSON → subprocess → Unix socket → `HooksServer`
 
@@ -8,26 +8,26 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use jinba::hooks::{HookEventType, HooksServer};
-use jinba::session::SessionId;
+use tazuna::hooks::{HookEventType, HooksServer};
+use tazuna::session::SessionId;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Helper to spawn jinba notify with environment variables
+/// Helper to spawn tazuna notify with environment variables
 fn spawn_notify(session_id: &SessionId, socket_path: &std::path::Path) -> std::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_jinba"))
+    Command::new(env!("CARGO_BIN_EXE_tazuna"))
         .arg("notify")
-        .env("JINBA_SESSION_ID", session_id.to_string())
-        .env("JINBA_SOCKET_PATH", socket_path.to_str().unwrap())
+        .env("TAZUNA_SESSION_ID", session_id.to_string())
+        .env("TAZUNA_SOCKET_PATH", socket_path.to_str().unwrap())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn jinba notify")
+        .expect("spawn tazuna notify")
 }
 
 #[tokio::test]
-async fn jinba_notify_sends_event_to_server() {
+async fn tazuna_notify_sends_event_to_server() {
     let temp = tempfile::tempdir().expect("create tempdir");
     let socket_path = temp.path().join("test.sock");
     let (tx, mut rx) = mpsc::channel(16);
@@ -41,7 +41,7 @@ async fn jinba_notify_sends_event_to_server() {
     let session_id = SessionId::from(Uuid::new_v4());
     let json_input = r#"{"hook_event_name": "Notification", "message": "Test notification"}"#;
 
-    // Spawn jinba notify subprocess
+    // Spawn tazuna notify subprocess
     let mut child = spawn_notify(&session_id, &socket_path);
 
     // Write JSON to stdin and close
@@ -55,7 +55,7 @@ async fn jinba_notify_sends_event_to_server() {
 
     // Wait for subprocess with timeout
     let status = child.wait().expect("wait");
-    assert!(status.success(), "jinba notify should succeed");
+    assert!(status.success(), "tazuna notify should succeed");
 
     // Verify server received event
     let event = tokio::time::timeout(Duration::from_secs(1), rx.recv())
@@ -71,7 +71,7 @@ async fn jinba_notify_sends_event_to_server() {
 }
 
 #[tokio::test]
-async fn jinba_notify_pre_tool_use() {
+async fn tazuna_notify_pre_tool_use() {
     let temp = tempfile::tempdir().expect("create tempdir");
     let socket_path = temp.path().join("test.sock");
     let (tx, mut rx) = mpsc::channel(16);
@@ -107,16 +107,16 @@ async fn jinba_notify_pre_tool_use() {
 }
 
 #[tokio::test]
-async fn jinba_notify_missing_session_id() {
+async fn tazuna_notify_missing_session_id() {
     let temp = tempfile::tempdir().expect("create tempdir");
     let socket_path = temp.path().join("test.sock");
 
     // No server needed - should fail before socket connection
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jinba"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tazuna"))
         .arg("notify")
-        // Missing JINBA_SESSION_ID
-        .env("JINBA_SOCKET_PATH", socket_path.to_str().unwrap())
+        // Missing TAZUNA_SESSION_ID
+        .env("TAZUNA_SOCKET_PATH", socket_path.to_str().unwrap())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -132,11 +132,11 @@ async fn jinba_notify_missing_session_id() {
     drop(child.stdin.take());
 
     let status = child.wait().expect("wait");
-    assert!(!status.success(), "should fail without JINBA_SESSION_ID");
+    assert!(!status.success(), "should fail without TAZUNA_SESSION_ID");
 }
 
 #[tokio::test]
-async fn jinba_notify_invalid_json() {
+async fn tazuna_notify_invalid_json() {
     let temp = tempfile::tempdir().expect("create tempdir");
     let socket_path = temp.path().join("test.sock");
     let session_id = SessionId::from(Uuid::new_v4());
@@ -159,7 +159,7 @@ async fn jinba_notify_invalid_json() {
 }
 
 #[tokio::test]
-async fn jinba_notify_socket_not_found() {
+async fn tazuna_notify_socket_not_found() {
     let temp = tempfile::tempdir().expect("create tempdir");
     let socket_path = temp.path().join("nonexistent.sock");
     let session_id = SessionId::from(Uuid::new_v4());

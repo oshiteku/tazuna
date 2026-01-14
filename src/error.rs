@@ -1,4 +1,4 @@
-//! Error types for jinba.
+//! Error types for tazuna.
 //!
 //! Domain-specific errors using thiserror.
 
@@ -148,8 +148,8 @@ pub enum HooksError {
     #[error("socket not found: {}", .0.display())]
     SocketNotFound(PathBuf),
 
-    /// Socket in use by another jinba instance
-    #[error("socket in use by another jinba instance: {}", .0.display())]
+    /// Socket in use by another tazuna instance
+    #[error("socket in use by another tazuna instance: {}", .0.display())]
     SocketInUse(PathBuf),
 
     /// Invalid session ID
@@ -241,9 +241,9 @@ mod tests {
 
     #[test]
     fn worktree_error_branch_exists_display() {
-        let err = WorktreeError::BranchExists("jinba/session-123".to_string());
+        let err = WorktreeError::BranchExists("tazuna/session-123".to_string());
         assert!(err.to_string().contains("branch already exists"));
-        assert!(err.to_string().contains("jinba/session-123"));
+        assert!(err.to_string().contains("tazuna/session-123"));
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
         let err = HooksError::SocketInUse(PathBuf::from("/tmp/1234.sock"));
         assert!(
             err.to_string()
-                .contains("socket in use by another jinba instance")
+                .contains("socket in use by another tazuna instance")
         );
         assert!(err.to_string().contains("/tmp/1234.sock"));
     }

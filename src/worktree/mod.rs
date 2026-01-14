@@ -114,8 +114,8 @@ pub mod mock {
                 worktrees: Mutex::new(HashMap::new()),
                 is_repo,
                 repo_name,
-                base_path: PathBuf::from("/tmp/jinba/worktrees"),
-                branch_prefix: "jinba/".to_string(),
+                base_path: PathBuf::from("/tmp/tazuna/worktrees"),
+                branch_prefix: "tazuna/".to_string(),
             }
         }
 
@@ -265,12 +265,12 @@ mod tests {
     #[test]
     fn worktree_info_fields() {
         let info = WorktreeInfo {
-            path: PathBuf::from("/repo/.jinba/worktrees/test-123"),
-            branch: "jinba/test-123".to_string(),
+            path: PathBuf::from("/repo/.tazuna/worktrees/test-123"),
+            branch: "tazuna/test-123".to_string(),
             status: GitWorktreeStatus::default(),
         };
-        assert_eq!(info.path, PathBuf::from("/repo/.jinba/worktrees/test-123"));
-        assert_eq!(info.branch, "jinba/test-123");
+        assert_eq!(info.path, PathBuf::from("/repo/.tazuna/worktrees/test-123"));
+        assert_eq!(info.branch, "tazuna/test-123");
     }
 
     #[test]
@@ -278,15 +278,15 @@ mod tests {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let (path, branch) = manager.create_worktree(None).unwrap();
         // Path should be under base_path/repo_name/uuid
-        assert!(path.starts_with("/tmp/jinba/worktrees/repo/"));
-        assert!(branch.starts_with("jinba/"));
+        assert!(path.starts_with("/tmp/tazuna/worktrees/repo/"));
+        assert!(branch.starts_with("tazuna/"));
     }
 
     #[test]
     fn mock_create_worktree_with_custom_branch() {
         let manager = MockWorktreeManager::new(PathBuf::from("/repo"), true);
         let (path, branch) = manager.create_worktree(Some("feature/custom")).unwrap();
-        assert!(path.starts_with("/tmp/jinba/worktrees/repo/"));
+        assert!(path.starts_with("/tmp/tazuna/worktrees/repo/"));
         assert_eq!(branch, "feature/custom");
 
         let worktrees = manager.list_worktrees().unwrap();

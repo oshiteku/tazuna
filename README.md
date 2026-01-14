@@ -1,4 +1,4 @@
-# jinba
+# tazuna
 
 TUI tool for managing multiple Claude Code sessions in parallel.
 
@@ -11,18 +11,18 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 
 ## Plugin Setup
 
-jinba uses a Claude Code plugin for hooks integration (notifications, permission requests, etc.).
+tazuna uses a Claude Code plugin for hooks integration (notifications, permission requests, etc.).
 
 ### Installation
 
-1. Add jinba marketplace:
+1. Add tazuna marketplace:
    ```bash
-   claude plugin marketplace add oshiteku/jinba
+   claude plugin marketplace add oshiteku/tazuna
    ```
 
 2. Install the plugin:
    ```bash
-   claude plugin install jinba
+   claude plugin install tazuna
    ```
 
 3. Verify:
@@ -42,7 +42,7 @@ jinba uses a Claude Code plugin for hooks integration (notifications, permission
 | `Ctrl+w` | Terminate current session |
 | `Ctrl+n` / `Ctrl+p` | Switch to next/previous session |
 | `Ctrl+s` | Display workspace popup |
-| `Ctrl+q` | Exit jinba |
+| `Ctrl+q` | Exit tazuna |
 
 #### Workspace Popup
 
@@ -57,12 +57,12 @@ jinba uses a Claude Code plugin for hooks integration (notifications, permission
 
 ### Text Selection
 
-Mouse events are captured by jinba for tab switching and scrolling.
+Mouse events are captured by tazuna for tab switching and scrolling.
 To select and copy text, use **Shift+drag** (standard terminal emulator behavior).
 
 ## Configuration
 
-Config file location: `~/.config/jinba/config.toml`
+Config file location: `~/.config/tazuna/config.toml`
 
 ### Example
 
@@ -72,8 +72,8 @@ max_sessions = 10
 
 [worktree]
 auto_cleanup = false
-branch_prefix = "jinba/"
-base_path = "~/.jinba/worktrees"
+branch_prefix = "tazuna/"
+base_path = "~/.tazuna/worktrees"
 pull_strategy = "merge"  # or "rebase"
 
 [notification]
@@ -84,7 +84,7 @@ enabled = false
 url = ""
 
 [log]
-directory = "~/.local/share/jinba/logs"
+directory = "~/.local/share/tazuna/logs"
 
 [claude]
 default_args = []
@@ -96,13 +96,13 @@ default_args = []
 |---------|-----|---------|-------------|
 | session | max_sessions | 10 | Maximum concurrent sessions |
 | worktree | auto_cleanup | false | Auto-delete worktree on session end |
-| worktree | branch_prefix | "jinba/" | Prefix for auto-generated branches |
-| worktree | base_path | ~/.jinba/worktrees | Worktree storage location |
+| worktree | branch_prefix | "tazuna/" | Prefix for auto-generated branches |
+| worktree | base_path | ~/.tazuna/worktrees | Worktree storage location |
 | worktree | pull_strategy | "merge" | Pull strategy: "merge" or "rebase" |
 | notification | terminal_bell | true | Enable terminal bell |
 | notification.webhook | enabled | false | Enable webhook notifications |
 | notification.webhook | url | "" | Webhook URL (Slack, Discord, etc.) |
-| log | directory | ~/.local/share/jinba/logs | Session log directory |
+| log | directory | ~/.local/share/tazuna/logs | Session log directory |
 | claude | default_args | [] | Default Claude Code CLI arguments |
 
 ## Development

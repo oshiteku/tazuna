@@ -1423,37 +1423,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92ecc6618181def0457392ccd0ee51198e065e016d1d527a7ac1b6dc7c1f09d2"
 
 [[package]]
-name = "jinba"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "crossterm",
- "dirs",
- "insta",
- "libc",
- "notify-rust",
- "portable-pty",
- "ratatui",
- "reqwest",
- "rstest",
- "serde",
- "serde_json",
- "serial_test",
- "tempfile",
- "thiserror 2.0.17",
- "throbber-widgets-tui",
- "tokio",
- "tokio-test",
- "toml",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "vt100",
- "wiremock",
-]
-
-[[package]]
 name = "jni"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2947,6 +2916,37 @@ dependencies = [
  "thiserror 2.0.17",
  "windows",
  "windows-version",
+]
+
+[[package]]
+name = "tazuna"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm",
+ "dirs",
+ "insta",
+ "libc",
+ "notify-rust",
+ "portable-pty",
+ "ratatui",
+ "reqwest",
+ "rstest",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "tempfile",
+ "thiserror 2.0.17",
+ "throbber-widgets-tui",
+ "tokio",
+ "tokio-test",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "vt100",
+ "wiremock",
 ]
 
 [[package]]

@@ -389,7 +389,7 @@ mod tests {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees = vec![
             WorktreeItem::new(
-                "jinba/abc123",
+                "tazuna/abc123",
                 PathBuf::from("/worktrees/abc12345"),
                 GitWorktreeStatus {
                     dirty: true,
@@ -417,7 +417,7 @@ mod tests {
         // Display names from path
         assert!(output.contains("abc12345"));
         assert!(output.contains("def67890"));
-        assert!(output.contains("jinba/abc123"));
+        assert!(output.contains("tazuna/abc123"));
         assert!(output.contains("feature/test"));
         // Status indicators
         assert!(output.contains("[*]")); // dirty

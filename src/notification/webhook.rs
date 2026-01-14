@@ -84,7 +84,7 @@ impl WebhookNotifier {
             );
 
         WebhookPayload {
-            tool: "jinba".to_string(),
+            tool: "tazuna".to_string(),
             event: event.event_type.as_hook_name().to_string(),
             session_id: event.session_id.to_string(),
             session_name: session_name.to_string(),
@@ -134,7 +134,7 @@ mod tests {
         let event = make_event(hook_name, input);
         let payload = WebhookNotifier::build_payload(&event, "session");
 
-        assert_eq!(payload.tool, "jinba");
+        assert_eq!(payload.tool, "tazuna");
         assert_eq!(payload.event, expected_event);
         assert_eq!(payload.message, expected_msg);
         assert!(!payload.timestamp.is_empty());

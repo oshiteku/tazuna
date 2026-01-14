@@ -49,7 +49,7 @@ impl Widget for ConfirmQuitPopup {
         Clear.render(area, buf);
 
         let block = Block::default()
-            .title("Quit jinba?")
+            .title("Quit tazuna?")
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Yellow));
 

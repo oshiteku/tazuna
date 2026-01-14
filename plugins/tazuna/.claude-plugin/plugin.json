@@ -1,11 +1,11 @@
 {
-  "name": "jinba",
+  "name": "tazuna",
   "version": "0.1.0",
-  "description": "Session hooks for jinba multi-session manager",
+  "description": "Session hooks for tazuna multi-session manager",
   "author": {
     "name": "oshiteku"
   },
-  "repository": "https://github.com/oshiteku/jinba",
+  "repository": "https://github.com/oshiteku/tazuna",
   "license": "MIT OR Apache-2.0",
   "keywords": ["session", "hooks", "notification"]
 }
