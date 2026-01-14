@@ -414,7 +414,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case("/tmp/jinba-test-worktrees", "/tmp/jinba-test-worktrees")]
+    #[case("/tmp/tazuna-test-worktrees", "/tmp/tazuna-test-worktrees")]
     #[case("relative/path", "relative/path")]
     fn expand_tilde_path_passthrough(#[case] input: &str, #[case] expected: &str) {
         let temp_dir = setup_git_repo();
@@ -461,7 +461,7 @@ mod tests {
         // Path should be under base_path/repo_name/uuid
         assert!(path.starts_with(manager.base_path().join(manager.repo_name())));
         // Branch should have prefix + uuid
-        assert!(branch.starts_with("jinba/"));
+        assert!(branch.starts_with("tazuna/"));
     }
 
     #[test]
@@ -704,7 +704,7 @@ mod tests {
     #[case("  HEAD  ", true)]
     #[case("main", false)]
     #[case("feature/branch", false)]
-    #[case("jinba/session-123", false)]
+    #[case("tazuna/session-123", false)]
     fn parse_git_detached_cases(#[case] input: &str, #[case] expected: bool) {
         assert_eq!(parse_git_detached(input), expected);
     }

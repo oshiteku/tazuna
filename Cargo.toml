@@ -1,11 +1,11 @@
 [package]
-name = "jinba"
+name = "tazuna"
 version = "0.1.0"
 edition = "2024"
 authors = ["oshiteku"]
 description = "TUI tool for managing multiple Claude Code sessions in parallel"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/oshiteku/jinba"
+repository = "https://github.com/oshiteku/tazuna"
 readme = "README.md"
 keywords = ["tui", "claude", "terminal", "pty", "session"]
 categories = ["command-line-utilities", "development-tools"]

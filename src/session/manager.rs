@@ -393,10 +393,10 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
 
         // Build environment variables for hooks
         let mut env = HashMap::new();
-        env.insert("JINBA_SESSION_ID".to_string(), id.to_string());
+        env.insert("TAZUNA_SESSION_ID".to_string(), id.to_string());
         if let Some(ref socket_path) = self.socket_path {
             env.insert(
-                "JINBA_SOCKET_PATH".to_string(),
+                "TAZUNA_SOCKET_PATH".to_string(),
                 socket_path.display().to_string(),
             );
         }

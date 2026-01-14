@@ -157,12 +157,12 @@ mod tests {
     #[test]
     fn worktree_item_new() {
         let item = WorktreeItem::new(
-            "jinba/abc123",
+            "tazuna/abc123",
             PathBuf::from("/path/to/worktree"),
             GitWorktreeStatus::default(),
         );
         assert_eq!(item.display_name, "worktree");
-        assert_eq!(item.branch, "jinba/abc123");
+        assert_eq!(item.branch, "tazuna/abc123");
         assert_eq!(item.path, PathBuf::from("/path/to/worktree"));
         assert!(!item.status.dirty);
     }

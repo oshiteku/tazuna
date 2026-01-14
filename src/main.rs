@@ -1,4 +1,4 @@
-//! jinba CLI entry point
+//! tazuna CLI entry point
 //!
 //! TUI tool for managing multiple Claude Code sessions in parallel.
 
@@ -14,9 +14,9 @@ use crossterm::{
 use ratatui::{Terminal, backend::CrosstermBackend};
 use tokio::sync::mpsc;
 
-use jinba::session::{SessionEvent, SessionId};
-use jinba::tui::TuiApp;
-use jinba::{
+use tazuna::session::{SessionEvent, SessionId};
+use tazuna::tui::TuiApp;
+use tazuna::{
     Cli, Commands, Config, HookEvent, HooksClient, HooksServer, NativeGitHubClient, NativePty,
     NativeWorktreeManager, SessionManager, current_socket_path,
 };
@@ -67,11 +67,11 @@ async fn run_notify() -> Result<()> {
         serde_json::from_str(&input).context("failed to parse JSON from stdin")?;
 
     // Get session ID from environment
-    let session_id_str = std::env::var("JINBA_SESSION_ID")
-        .context("JINBA_SESSION_ID environment variable not set")?;
+    let session_id_str = std::env::var("TAZUNA_SESSION_ID")
+        .context("TAZUNA_SESSION_ID environment variable not set")?;
     let session_id: SessionId = session_id_str
         .parse()
-        .context("failed to parse JINBA_SESSION_ID")?;
+        .context("failed to parse TAZUNA_SESSION_ID")?;
 
     // Create hook event
     let event =

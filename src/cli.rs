@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 /// TUI tool for managing multiple Claude Code sessions in parallel
 #[derive(Parser, Debug)]
-#[command(name = "jinba", version, about)]
+#[command(name = "tazuna", version, about)]
 pub struct Cli {
     /// Subcommand to run
     #[command(subcommand)]
@@ -20,7 +20,7 @@ pub enum Commands {
     ///
     /// This subcommand is called by Claude Code hooks via settings.json.
     /// It reads the hook event JSON from stdin and forwards it to the
-    /// main jinba process via Unix socket.
+    /// main tazuna process via Unix socket.
     Notify,
 }
 
@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn cli_parses_notify() {
-        let cli = Cli::parse_from(["jinba", "notify"]);
+        let cli = Cli::parse_from(["tazuna", "notify"]);
         assert!(matches!(cli.command, Some(Commands::Notify)));
     }
 

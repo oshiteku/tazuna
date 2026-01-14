@@ -1,7 +1,7 @@
 //! Claude Code hooks integration.
 //!
 //! IPC server for Claude Code hooks. Hook configuration is now handled by
-//! the jinba plugin (see plugin/ directory).
+//! the tazuna plugin (see plugin/ directory).
 
 pub mod event;
 pub mod ipc;

@@ -1,4 +1,4 @@
-# jinba Requirements Specification
+# tazuna Requirements Specification
 
 Claude Code Wrapper Tool
 
@@ -6,11 +6,11 @@ Claude Code Wrapper Tool
 
 ### 1.1 Purpose
 
-jinba is a TUI tool for managing multiple Claude Code sessions in parallel. It emulates terminals in the background and provides hooks-based notifications and git worktree integration.
+tazuna is a TUI tool for managing multiple Claude Code sessions in parallel. It emulates terminals in the background and provides hooks-based notifications and git worktree integration.
 
 ### 1.2 Name
 
-- Tool name: **jinba**
+- Tool name: **tazuna**
 
 ### 1.3 Target Platforms
 
@@ -44,8 +44,8 @@ jinba is a TUI tool for managing multiple Claude Code sessions in parallel. It e
 
 #### 3.1.2 Lifecycle
 
-- Sessions are tied to the jinba process (volatile)
-- All sessions terminate when jinba exits
+- Sessions are tied to the tazuna process (volatile)
+- All sessions terminate when tazuna exits
 
 #### 3.1.3 Session Naming
 
@@ -69,7 +69,7 @@ The following options can be specified when creating a session:
 
 #### 3.2.1 Basic Operation
 
-1. Start jinba at the git repository root
+1. Start tazuna at the git repository root
 2. Automatically create a worktree when creating a new session
 3. Start Claude Code within the created worktree
 
@@ -77,13 +77,13 @@ The following options can be specified when creating a session:
 
 | Item | Specification |
 |------|---------------|
-| Creation Location | `~/.jinba/worktrees/<repo-name>/<session-id>/` (configurable via `base_path`) |
-| Branch Naming | Default: auto-generated (e.g., `jinba/<session-id>`), optionally user-specified |
+| Creation Location | `~/.tazuna/worktrees/<repo-name>/<session-id>/` (configurable via `base_path`) |
+| Branch Naming | Default: auto-generated (e.g., `tazuna/<session-id>`), optionally user-specified |
 | Termination Handling | Selectable between deletion or retention (configured or confirmed at session termination) |
 
 #### 3.2.3 .gitignore Recommendation
 
-Recommend users add `.jinba/` to `.gitignore`.
+Recommend users add `.tazuna/` to `.gitignore`.
 
 ### 3.3 UI/UX
 
@@ -138,12 +138,12 @@ All hooks events are supported:
 
 ##### Implementation Method
 
-1. jinba auto-configures worktree/.claude/settings.json with hooks
-2. Hooks invoke `jinba notify` subcommand directly
-3. `jinba notify` reads stdin JSON, sends to main process via Unix socket (Linux/macOS/WSL)
+1. tazuna auto-configures worktree/.claude/settings.json with hooks
+2. Hooks invoke `tazuna notify` subcommand directly
+3. `tazuna notify` reads stdin JSON, sends to main process via Unix socket (Linux/macOS/WSL)
 4. Environment variables set per session:
-   - `JINBA_SESSION_ID`: Session identifier
-   - `JINBA_SOCKET_PATH`: Unix socket path
+   - `TAZUNA_SESSION_ID`: Session identifier
+   - `TAZUNA_SOCKET_PATH`: Unix socket path
 
 #### 3.4.3 Notification Filtering
 
@@ -160,7 +160,7 @@ Simple fixed format:
 
 ```json
 {
-  "tool": "jinba",
+  "tool": "tazuna",
   "event": "Notification",
   "session_id": "abc123",
   "session_name": "feature-auth",
@@ -182,7 +182,7 @@ Simple fixed format:
 ### 4.1 Location
 
 ```
-~/.config/jinba/config.toml
+~/.config/tazuna/config.toml
 ```
 
 ### 4.2 Configuration Items
@@ -195,8 +195,8 @@ max_sessions = 10  # Maximum concurrent sessions
 # git worktree settings
 [worktree]
 auto_cleanup = false                    # Auto-delete on session termination
-branch_prefix = "jinba/"                # Prefix for auto-generated branches
-base_path = "~/.jinba/worktrees"        # Base path for worktrees (supports ~ expansion)
+branch_prefix = "tazuna/"                # Prefix for auto-generated branches
+base_path = "~/.tazuna/worktrees"        # Base path for worktrees (supports ~ expansion)
 
 # Notification settings
 [notification]
@@ -208,7 +208,7 @@ url = ""
 
 # Log settings
 [log]
-directory = "~/.local/share/jinba/logs"
+directory = "~/.local/share/tazuna/logs"
 
 # Claude Code default options
 [claude]
@@ -237,7 +237,7 @@ default_args = []
 | `Ctrl+w` | Terminate current session |
 | `Ctrl+n` / `Ctrl+p` | Switch to next/previous session |
 | `Ctrl+s` | Display workspace popup |
-| `Ctrl+q` | Exit jinba |
+| `Ctrl+q` | Exit tazuna |
 
 ### 6.2 Workspace Popup
 
@@ -260,7 +260,7 @@ Emacs-style navigation with cross-section wrapping.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                        jinba                            │
+│                        tazuna                            │
 ├─────────────────────────────────────────────────────────┤
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐     │
 │  │  Session 1  │  │  Session 2  │  │  Session N  │     │
@@ -381,7 +381,7 @@ Adopt channel-based message passing (`tokio::mpsc`, etc.):
 Single crate with module division:
 
 ```
-jinba/
+tazuna/
 ├── Cargo.toml
 ├── src/
 │   ├── main.rs           # Entry point (CLI dispatch)
@@ -519,7 +519,7 @@ jobs:
 
 #### 10.5.1 Distribution Method
 
-- **Initial scope**: Installable via `cargo install jinba` (published on crates.io)
+- **Initial scope**: Installable via `cargo install tazuna` (published on crates.io)
 - **Future consideration**: Binary distribution via GitHub Releases, Homebrew, etc.
 
 ### 10.6 License

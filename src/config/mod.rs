@@ -1,6 +1,6 @@
 //! Configuration loading and management.
 //!
-//! Handles TOML config file at `~/.config/jinba/config.toml`.
+//! Handles TOML config file at `~/.config/tazuna/config.toml`.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -102,8 +102,8 @@ impl Default for WorktreeConfig {
     fn default() -> Self {
         Self {
             auto_cleanup: false,
-            branch_prefix: "jinba/".to_string(),
-            base_path: "~/.jinba/worktrees".to_string(),
+            branch_prefix: "tazuna/".to_string(),
+            base_path: "~/.tazuna/worktrees".to_string(),
             pull_strategy: PullStrategy::default(),
         }
     }
@@ -121,7 +121,7 @@ impl Default for NotificationConfig {
 impl Default for LogConfig {
     fn default() -> Self {
         Self {
-            directory: "~/.local/share/jinba/logs".to_string(),
+            directory: "~/.local/share/tazuna/logs".to_string(),
         }
     }
 }
@@ -152,7 +152,7 @@ impl Config {
     pub fn default_path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("jinba")
+            .join("tazuna")
             .join("config.toml")
     }
 
@@ -190,8 +190,8 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.session.max_sessions, 10);
         assert!(!config.worktree.auto_cleanup);
-        assert_eq!(config.worktree.branch_prefix, "jinba/");
-        assert_eq!(config.worktree.base_path, "~/.jinba/worktrees");
+        assert_eq!(config.worktree.branch_prefix, "tazuna/");
+        assert_eq!(config.worktree.base_path, "~/.tazuna/worktrees");
         assert!(config.notification.terminal_bell);
         assert!(!config.notification.webhook.enabled);
         assert!(config.notification.webhook.url.is_empty());
@@ -208,8 +208,8 @@ mod tests {
         assert_eq!(config.session.max_sessions, 5);
         // Other values should be defaults
         assert!(!config.worktree.auto_cleanup);
-        assert_eq!(config.worktree.branch_prefix, "jinba/");
-        assert_eq!(config.worktree.base_path, "~/.jinba/worktrees");
+        assert_eq!(config.worktree.branch_prefix, "tazuna/");
+        assert_eq!(config.worktree.base_path, "~/.tazuna/worktrees");
     }
 
     #[test]
@@ -231,7 +231,7 @@ mod tests {
             url = "https://hooks.example.com"
 
             [log]
-            directory = "/var/log/jinba"
+            directory = "/var/log/tazuna"
 
             [claude]
             default_args = ["--model", "opus"]
@@ -244,7 +244,7 @@ mod tests {
         assert!(config.notification.terminal_bell);
         assert!(config.notification.webhook.enabled);
         assert_eq!(config.notification.webhook.url, "https://hooks.example.com");
-        assert_eq!(config.log.directory, "/var/log/jinba");
+        assert_eq!(config.log.directory, "/var/log/tazuna");
         assert_eq!(config.claude.default_args, vec!["--model", "opus"]);
     }
 
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn default_path_returns_config_toml() {
         let path = Config::default_path();
-        assert!(path.to_string_lossy().contains("jinba"));
+        assert!(path.to_string_lossy().contains("tazuna"));
         assert!(path.to_string_lossy().ends_with("config.toml"));
     }
 

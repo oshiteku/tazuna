@@ -1,6 +1,6 @@
 //! IPC communication via Unix socket.
 //!
-//! Server receives hook events from `jinba notify` subcommand.
+//! Server receives hook events from `tazuna notify` subcommand.
 
 use std::path::{Path, PathBuf};
 
@@ -13,11 +13,11 @@ use crate::error::HooksError;
 use crate::hooks::HookEvent;
 
 /// Default socket directory
-const SOCKET_DIR: &str = ".jinba/sockets";
+const SOCKET_DIR: &str = ".tazuna/sockets";
 /// Default socket name
 const SOCKET_NAME: &str = "main.sock";
 
-/// Get default socket path (~/.jinba/sockets/main.sock)
+/// Get default socket path (~/.tazuna/sockets/main.sock)
 #[must_use]
 pub fn default_socket_path() -> PathBuf {
     dirs::home_dir()
@@ -26,7 +26,7 @@ pub fn default_socket_path() -> PathBuf {
         .join(SOCKET_NAME)
 }
 
-/// Get socket path for specific PID (~/.jinba/sockets/<pid>.sock)
+/// Get socket path for specific PID (~/.tazuna/sockets/<pid>.sock)
 #[must_use]
 pub fn socket_path_for_pid(pid: u32) -> PathBuf {
     dirs::home_dir()
@@ -177,7 +177,7 @@ async fn handle_connection(
     Ok(())
 }
 
-/// IPC client for `jinba notify` subcommand
+/// IPC client for `tazuna notify` subcommand
 pub struct HooksClient {
     socket_path: PathBuf,
 }
@@ -189,10 +189,10 @@ impl HooksClient {
         Self { socket_path }
     }
 
-    /// Create client from `JINBA_SOCKET_PATH` environment variable
+    /// Create client from `TAZUNA_SOCKET_PATH` environment variable
     pub fn from_env() -> Result<Self, HooksError> {
-        let path = std::env::var("JINBA_SOCKET_PATH")
-            .map_err(|_| HooksError::MissingEnv("JINBA_SOCKET_PATH".to_string()))?;
+        let path = std::env::var("TAZUNA_SOCKET_PATH")
+            .map_err(|_| HooksError::MissingEnv("TAZUNA_SOCKET_PATH".to_string()))?;
         Ok(Self::new(PathBuf::from(path)))
     }
 
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn default_socket_path_structure() {
         let path = default_socket_path();
-        assert!(path.to_string_lossy().contains(".jinba"));
+        assert!(path.to_string_lossy().contains(".tazuna"));
         assert!(path.ends_with("sockets/main.sock"));
     }
 
@@ -376,12 +376,12 @@ mod tests {
     fn hooks_client_from_env_success() {
         // SAFETY: serial_test ensures no concurrent access to env vars
         unsafe {
-            std::env::set_var("JINBA_SOCKET_PATH", "/tmp/test-socket.sock");
+            std::env::set_var("TAZUNA_SOCKET_PATH", "/tmp/test-socket.sock");
         }
         let result = HooksClient::from_env();
         // SAFETY: serial_test ensures no concurrent access to env vars
         unsafe {
-            std::env::remove_var("JINBA_SOCKET_PATH");
+            std::env::remove_var("TAZUNA_SOCKET_PATH");
         }
 
         assert!(result.is_ok());
@@ -392,7 +392,7 @@ mod tests {
     fn hooks_client_from_env_missing() {
         // SAFETY: serial_test ensures no concurrent access to env vars
         unsafe {
-            std::env::remove_var("JINBA_SOCKET_PATH");
+            std::env::remove_var("TAZUNA_SOCKET_PATH");
         }
         let result = HooksClient::from_env();
 
@@ -406,7 +406,7 @@ mod tests {
     #[case(0, "0.sock")]
     fn socket_path_for_pid_structure(#[case] pid: u32, #[case] suffix: &str) {
         let path = socket_path_for_pid(pid);
-        assert!(path.to_string_lossy().contains(".jinba/sockets"));
+        assert!(path.to_string_lossy().contains(".tazuna/sockets"));
         assert!(path.to_string_lossy().ends_with(suffix));
     }
 

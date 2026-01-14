@@ -1,8 +1,8 @@
 # Rust
 /target/
 
-# jinba runtime
-.jinba/
+# tazuna runtime
+.tazuna/
 
 # IDE
 .idea/

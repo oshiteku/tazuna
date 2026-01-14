@@ -1,4 +1,4 @@
-//! TUI module for jinba terminal interface.
+//! TUI module for tazuna terminal interface.
 //!
 //! Provides ratatui-based UI components for multi-session management.
 

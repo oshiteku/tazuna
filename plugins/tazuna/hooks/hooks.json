@@ -1,0 +1,55 @@
+{
+  "description": "tazuna session notification hooks",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [{"type": "command", "command": "tazuna notify"}]
+      }
+    ]
+  }
+}

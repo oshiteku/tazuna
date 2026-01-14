@@ -1,4 +1,4 @@
-//! jinba - TUI tool for managing multiple Claude Code sessions
+//! tazuna - TUI tool for managing multiple Claude Code sessions
 //!
 //! Provides PTY-based session management, git worktree integration,
 //! and Claude Code hooks-based notifications.
