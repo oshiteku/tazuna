@@ -77,13 +77,13 @@ The following options can be specified when creating a session:
 
 | Item | Specification |
 |------|---------------|
-| Creation Location | `~/.tazuna/worktrees/<repo-name>/<session-id>/` (configurable via `base_path`) |
+| Creation Location | `~/worktrees/<domain>/<user>/<repo>/<branch>/` (configurable via `base_path`, gwq-compatible) |
 | Branch Naming | Default: auto-generated (e.g., `tazuna/<session-id>`), optionally user-specified |
 | Termination Handling | Selectable between deletion or retention (configured or confirmed at session termination) |
 
 #### 3.2.3 .gitignore Recommendation
 
-Recommend users add `.tazuna/` to `.gitignore`.
+Worktrees are stored outside the repository (in `~/worktrees/` by default), so no `.gitignore` entry needed.
 
 ### 3.3 UI/UX
 
@@ -196,7 +196,7 @@ max_sessions = 10  # Maximum concurrent sessions
 [worktree]
 auto_cleanup = false                    # Auto-delete on session termination
 branch_prefix = "tazuna/"                # Prefix for auto-generated branches
-base_path = "~/.tazuna/worktrees"        # Base path for worktrees (supports ~ expansion)
+base_path = "~/worktrees"               # Base path for worktrees (gwq-compatible, supports ~ expansion)
 
 # Notification settings
 [notification]

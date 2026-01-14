@@ -103,7 +103,7 @@ impl Default for WorktreeConfig {
         Self {
             auto_cleanup: false,
             branch_prefix: "tazuna/".to_string(),
-            base_path: "~/.tazuna/worktrees".to_string(),
+            base_path: "~/worktrees".to_string(),
             pull_strategy: PullStrategy::default(),
         }
     }
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(config.session.max_sessions, 10);
         assert!(!config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "tazuna/");
-        assert_eq!(config.worktree.base_path, "~/.tazuna/worktrees");
+        assert_eq!(config.worktree.base_path, "~/worktrees");
         assert!(config.notification.terminal_bell);
         assert!(!config.notification.webhook.enabled);
         assert!(config.notification.webhook.url.is_empty());
@@ -209,7 +209,7 @@ mod tests {
         // Other values should be defaults
         assert!(!config.worktree.auto_cleanup);
         assert_eq!(config.worktree.branch_prefix, "tazuna/");
-        assert_eq!(config.worktree.base_path, "~/.tazuna/worktrees");
+        assert_eq!(config.worktree.base_path, "~/worktrees");
     }
 
     #[test]
