@@ -166,6 +166,7 @@ impl TuiApp {
                 self.sessions.retain(|s| s.id != id);
                 self.terminal_buffers.remove(&id);
                 self.scroll_offsets.remove(&id);
+                self.pending_sessions.remove(&id);
 
                 // Adjust active_idx if needed
                 if self.active_idx >= self.sessions.len() && !self.sessions.is_empty() {
@@ -227,12 +228,14 @@ impl TuiApp {
     pub(super) fn switch_session(&mut self, idx: usize) {
         if idx < self.sessions.len() {
             self.active_idx = idx;
+            // Note: pending status is NOT cleared on switch; only cleared when user presses Enter
         }
     }
 
     pub(super) fn next_session(&mut self) {
         if !self.sessions.is_empty() {
             self.active_idx = (self.active_idx + 1) % self.sessions.len();
+            // Note: pending status is NOT cleared on next; only cleared when user presses Enter
         }
     }
 
@@ -243,18 +246,27 @@ impl TuiApp {
             } else {
                 self.active_idx - 1
             };
+            // Note: pending status is NOT cleared on prev; only cleared when user presses Enter
         }
     }
 
     pub(super) async fn send_input(&mut self, data: &[u8]) {
-        if let Some(session) = self.sessions.get(self.active_idx)
-            && let Err(e) = self
-                .cmd_tx
-                .send(SessionCommand::SendInput {
-                    id: session.id,
-                    data: data.to_vec(),
-                })
-                .await
+        let Some(session_id) = self.sessions.get(self.active_idx).map(|s| s.id) else {
+            return;
+        };
+
+        // Clear pending status when user presses Enter (submitting response)
+        if data.contains(&b'\r') || data.contains(&b'\n') {
+            self.clear_pending(&session_id);
+        }
+
+        if let Err(e) = self
+            .cmd_tx
+            .send(SessionCommand::SendInput {
+                id: session_id,
+                data: data.to_vec(),
+            })
+            .await
         {
             tracing::error!("Failed to send input: {e}");
         }
@@ -334,6 +346,7 @@ impl TuiApp {
     }
 
     fn handle_output(&mut self, id: SessionId, data: &[u8]) {
+        // Note: pending status is NOT cleared on output; only cleared when user presses Enter
         if let Some(parser) = self.terminal_buffers.get_mut(&id) {
             parser.process(data);
         }
@@ -417,7 +430,7 @@ impl TuiApp {
 
     fn handle_hook_received(&mut self, event: &crate::hooks::HookEvent) {
         if event.requires_attention() {
-            self.notifications += 1;
+            self.mark_pending(&event.session_id);
             if self.terminal_bell
                 && let Err(e) = TerminalBell::ring()
             {
