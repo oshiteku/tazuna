@@ -46,12 +46,19 @@ impl TuiApp {
         frame.render_widget(TabBar::new(&tabs, self.active_idx), area);
     }
 
-    fn render_terminal(&self, frame: &mut Frame, area: ratatui::layout::Rect) {
-        if let Some(session) = self.sessions.get(self.active_idx)
-            && let Some(parser) = self.terminal_buffers.get(&session.id)
-        {
-            let scroll_offset = self.scroll_offsets.get(&session.id).copied().unwrap_or(0);
+    fn render_terminal(&mut self, frame: &mut Frame, area: ratatui::layout::Rect) {
+        let Some(session) = self.sessions.get(self.active_idx) else {
+            return;
+        };
+        let session_id = session.id;
+        let scroll_offset = self.scroll_offsets.get(&session_id).copied().unwrap_or(0);
+
+        if let Some(parser) = self.terminal_buffers.get_mut(&session_id) {
+            // Set vt100 scrollback to access history buffer
+            parser.set_scrollback(scroll_offset);
             frame.render_widget(TerminalView::new(parser).scroll_offset(scroll_offset), area);
+            // Reset scrollback for normal processing
+            parser.set_scrollback(0);
         }
     }
 

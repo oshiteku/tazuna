@@ -3654,3 +3654,83 @@ fn test_confirm_permissions_plain_enter_unhandled() {
     // Plain Enter without Ctrl is unhandled
     assert_eq!(action, None);
 }
+
+// === Scroll position tests ===
+
+#[test]
+fn test_scroll_offset_preserved_on_output() {
+    let (mut app, _rx) = create_test_app();
+    let id = SessionId::new_v4();
+    app.sessions.push(SessionSnapshot {
+        id,
+        name: "test".to_string(),
+        status: SessionStatus::Running,
+        branch: None,
+    });
+    app.terminal_buffers
+        .insert(id, vt100::Parser::new(24, 80, 1000));
+    app.active_idx = 0;
+
+    // User scrolls up
+    app.scroll_offsets.insert(id, 5);
+
+    // New output arrives
+    app.handle_session_event(SessionEvent::Output {
+        id,
+        data: b"new line\n".to_vec(),
+    });
+
+    // Scroll offset should be preserved (not reset to 0)
+    assert_eq!(app.scroll_offsets.get(&id).copied(), Some(5));
+}
+
+#[test]
+fn test_scroll_follow_mode_default() {
+    let (mut app, _rx) = create_test_app();
+    let id = SessionId::new_v4();
+    app.sessions.push(SessionSnapshot {
+        id,
+        name: "test".to_string(),
+        status: SessionStatus::Running,
+        branch: None,
+    });
+    app.terminal_buffers
+        .insert(id, vt100::Parser::new(24, 80, 1000));
+    app.active_idx = 0;
+
+    // No scroll offset set (follow mode)
+    app.handle_session_event(SessionEvent::Output {
+        id,
+        data: b"output\n".to_vec(),
+    });
+
+    // Should remain in follow mode (offset 0 or absent)
+    assert!(app.scroll_offsets.get(&id).copied().unwrap_or(0) == 0);
+}
+
+#[test]
+fn test_scroll_up_down() {
+    let (mut app, _rx) = create_test_app();
+    let id = SessionId::new_v4();
+    app.sessions.push(SessionSnapshot {
+        id,
+        name: "test".to_string(),
+        status: SessionStatus::Running,
+        branch: None,
+    });
+    app.terminal_buffers
+        .insert(id, vt100::Parser::new(24, 80, 1000));
+    app.active_idx = 0;
+
+    // Scroll up (negative delta)
+    app.scroll(-3);
+    assert_eq!(app.scroll_offsets.get(&id).copied(), Some(3));
+
+    // Scroll down (positive delta)
+    app.scroll(2);
+    assert_eq!(app.scroll_offsets.get(&id).copied(), Some(1));
+
+    // Scroll down past bottom
+    app.scroll(10);
+    assert_eq!(app.scroll_offsets.get(&id).copied(), Some(0));
+}

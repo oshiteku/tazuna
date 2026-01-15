@@ -86,13 +86,10 @@ impl Widget for TerminalView<'_> {
         let screen_rows = screen.size().0 as usize;
         let screen_cols = screen.size().1 as usize;
 
-        // Calculate visible range considering scroll offset
+        // vt100's set_scrollback() handles scrollback access internally
+        // Just render from the bottom of the visible screen
         let visible_rows = area.height as usize;
-        let start_row = if self.scroll_offset < screen_rows {
-            screen_rows.saturating_sub(visible_rows + self.scroll_offset)
-        } else {
-            0
-        };
+        let start_row = screen_rows.saturating_sub(visible_rows);
 
         for (dy, row) in (start_row..screen_rows.min(start_row + visible_rows)).enumerate() {
             for col in 0..screen_cols.min(area.width as usize) {
@@ -298,6 +295,34 @@ mod tests {
 
         // Should not panic, just render from start
         view.render(area, &mut buf);
+    }
+
+    #[test]
+    fn test_vt100_set_scrollback_shows_history() {
+        let mut parser = vt100::Parser::new(5, 20, 100);
+        // Write 10 lines to 5-row screen with 100-line scrollback
+        for i in 0..10 {
+            parser.process(format!("Line {i}\n").as_bytes());
+        }
+
+        // Without scrollback set, screen shows latest content (Line 5-9)
+        let contents = parser.screen().contents();
+        assert!(contents.contains("Line 9"), "Should see Line 9: {contents}");
+        assert!(
+            !contents.contains("Line 0"),
+            "Should NOT see Line 0 without scrollback: {contents}"
+        );
+
+        // With scrollback set to 5, should see earlier history
+        parser.set_scrollback(5);
+        let scrolled_contents = parser.screen().contents();
+        assert!(
+            scrolled_contents.contains("Line 4"),
+            "Should see Line 4 with scrollback=5: {scrolled_contents}"
+        );
+
+        // Reset scrollback
+        parser.set_scrollback(0);
     }
 
     mod snapshots {
