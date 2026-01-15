@@ -50,14 +50,11 @@ impl TuiApp {
         let Some(session) = self.sessions.get(self.active_idx) else {
             return;
         };
-        let session_id = session.id;
-        let scroll_offset = self.scroll_offsets.get(&session_id).copied().unwrap_or(0);
+        let offset = self.scroll_offsets.get(&session.id).copied().unwrap_or(0);
 
-        if let Some(parser) = self.terminal_buffers.get_mut(&session_id) {
-            // Set vt100 scrollback to access history buffer
-            parser.set_scrollback(scroll_offset);
-            frame.render_widget(TerminalView::new(parser).scroll_offset(scroll_offset), area);
-            // Reset scrollback for normal processing
+        if let Some(parser) = self.terminal_buffers.get_mut(&session.id) {
+            parser.set_scrollback(offset);
+            frame.render_widget(TerminalView::new(parser), area);
             parser.set_scrollback(0);
         }
     }

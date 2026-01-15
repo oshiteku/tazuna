@@ -44,27 +44,14 @@ pub fn cell_to_style(cell: &vt100::Cell) -> Style {
 
 /// Terminal view widget
 pub struct TerminalView<'a> {
-    /// vt100 parser reference
     parser: &'a vt100::Parser,
-    /// Scroll offset (lines from bottom)
-    scroll_offset: usize,
 }
 
 impl<'a> TerminalView<'a> {
     /// Create new terminal view
     #[must_use]
     pub fn new(parser: &'a vt100::Parser) -> Self {
-        Self {
-            parser,
-            scroll_offset: 0,
-        }
-    }
-
-    /// Set scroll offset
-    #[must_use]
-    pub fn scroll_offset(mut self, offset: usize) -> Self {
-        self.scroll_offset = offset;
-        self
+        Self { parser }
     }
 }
 
@@ -191,17 +178,16 @@ mod tests {
     #[test]
     fn test_render_with_scroll() {
         let mut parser = vt100::Parser::new(5, 80, 100);
-        // Write multiple lines
         for i in 0..10 {
             parser.process(format!("Line {i}\n").as_bytes());
         }
 
-        let view = TerminalView::new(&parser).scroll_offset(2);
+        parser.set_scrollback(2);
+        let view = TerminalView::new(&parser);
         let area = Rect::new(0, 0, 80, 5);
         let mut buf = Buffer::empty(area);
-
         view.render(area, &mut buf);
-        // With scroll offset, should show earlier content
+        parser.set_scrollback(0);
     }
 
     #[test]
@@ -285,16 +271,15 @@ mod tests {
     #[test]
     fn test_render_with_large_scroll_offset() {
         let mut parser = vt100::Parser::new(5, 80, 0);
-        // Write a few lines
         parser.process(b"Line 1\nLine 2\nLine 3");
 
-        // Scroll offset larger than screen content
-        let view = TerminalView::new(&parser).scroll_offset(100);
+        // Large scrollback value should not panic
+        parser.set_scrollback(100);
+        let view = TerminalView::new(&parser);
         let area = Rect::new(0, 0, 80, 5);
         let mut buf = Buffer::empty(area);
-
-        // Should not panic, just render from start
         view.render(area, &mut buf);
+        parser.set_scrollback(0);
     }
 
     #[test]
