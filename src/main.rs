@@ -147,7 +147,7 @@ async fn run_tui() -> Result<()> {
     // Create TUI app
     let mut app = TuiApp::new(
         cmd_tx.clone(),
-        config.notification.terminal_bell,
+        config.notification.clone(),
         config.claude.default_args.clone(),
     );
     app.set_size(size.height.saturating_sub(2), size.width); // Account for tab bar and status bar

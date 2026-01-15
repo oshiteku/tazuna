@@ -15,14 +15,15 @@ pub struct WebhookNotifier {
     url: String,
 }
 
-/// Webhook payload format
+/// Webhook payload format (Slack-compatible)
 #[derive(Debug, Serialize)]
 struct WebhookPayload {
+    /// Slack-required text field for message display
+    text: String,
     tool: String,
     event: String,
     session_id: String,
     session_name: String,
-    message: String,
     timestamp: String,
 }
 
@@ -83,12 +84,15 @@ impl WebhookNotifier {
                 |d| format!("{}.{:03}", d.as_secs(), d.subsec_millis()),
             );
 
+        // Slack-compatible text field
+        let text = format!("[tazuna] {session_name}: {message}");
+
         WebhookPayload {
+            text,
             tool: "tazuna".to_string(),
             event: event.event_type.as_hook_name().to_string(),
             session_id: event.session_id.to_string(),
             session_name: session_name.to_string(),
-            message,
             timestamp,
         }
     }
@@ -132,12 +136,26 @@ mod tests {
         #[case] expected_msg: &str,
     ) {
         let event = make_event(hook_name, input);
-        let payload = WebhookNotifier::build_payload(&event, "session");
+        let payload = WebhookNotifier::build_payload(&event, "my-session");
 
         assert_eq!(payload.tool, "tazuna");
         assert_eq!(payload.event, expected_event);
-        assert_eq!(payload.message, expected_msg);
+        // Slack-compatible text field format: "[tazuna] {session_name}: {message}"
+        assert!(payload.text.contains("my-session"));
+        assert!(payload.text.contains(expected_msg));
         assert!(!payload.timestamp.is_empty());
+    }
+
+    #[test]
+    fn payload_has_slack_required_text_field() {
+        let event = make_event("Notification", "Permission needed");
+        let payload = WebhookNotifier::build_payload(&event, "test-session");
+
+        // Slack requires `text` field with specific format
+        assert!(!payload.text.is_empty());
+        assert!(payload.text.starts_with("[tazuna]"));
+        assert!(payload.text.contains("test-session"));
+        assert!(payload.text.contains("Permission needed"));
     }
 
     #[test]
