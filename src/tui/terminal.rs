@@ -44,27 +44,14 @@ pub fn cell_to_style(cell: &vt100::Cell) -> Style {
 
 /// Terminal view widget
 pub struct TerminalView<'a> {
-    /// vt100 parser reference
     parser: &'a vt100::Parser,
-    /// Scroll offset (lines from bottom)
-    scroll_offset: usize,
 }
 
 impl<'a> TerminalView<'a> {
     /// Create new terminal view
     #[must_use]
     pub fn new(parser: &'a vt100::Parser) -> Self {
-        Self {
-            parser,
-            scroll_offset: 0,
-        }
-    }
-
-    /// Set scroll offset
-    #[must_use]
-    pub fn scroll_offset(mut self, offset: usize) -> Self {
-        self.scroll_offset = offset;
-        self
+        Self { parser }
     }
 }
 
@@ -86,13 +73,10 @@ impl Widget for TerminalView<'_> {
         let screen_rows = screen.size().0 as usize;
         let screen_cols = screen.size().1 as usize;
 
-        // Calculate visible range considering scroll offset
+        // vt100's set_scrollback() handles scrollback access internally
+        // Just render from the bottom of the visible screen
         let visible_rows = area.height as usize;
-        let start_row = if self.scroll_offset < screen_rows {
-            screen_rows.saturating_sub(visible_rows + self.scroll_offset)
-        } else {
-            0
-        };
+        let start_row = screen_rows.saturating_sub(visible_rows);
 
         for (dy, row) in (start_row..screen_rows.min(start_row + visible_rows)).enumerate() {
             for col in 0..screen_cols.min(area.width as usize) {
@@ -194,17 +178,16 @@ mod tests {
     #[test]
     fn test_render_with_scroll() {
         let mut parser = vt100::Parser::new(5, 80, 100);
-        // Write multiple lines
         for i in 0..10 {
             parser.process(format!("Line {i}\n").as_bytes());
         }
 
-        let view = TerminalView::new(&parser).scroll_offset(2);
+        parser.set_scrollback(2);
+        let view = TerminalView::new(&parser);
         let area = Rect::new(0, 0, 80, 5);
         let mut buf = Buffer::empty(area);
-
         view.render(area, &mut buf);
-        // With scroll offset, should show earlier content
+        parser.set_scrollback(0);
     }
 
     #[test]
@@ -288,16 +271,43 @@ mod tests {
     #[test]
     fn test_render_with_large_scroll_offset() {
         let mut parser = vt100::Parser::new(5, 80, 0);
-        // Write a few lines
         parser.process(b"Line 1\nLine 2\nLine 3");
 
-        // Scroll offset larger than screen content
-        let view = TerminalView::new(&parser).scroll_offset(100);
+        // Large scrollback value should not panic
+        parser.set_scrollback(100);
+        let view = TerminalView::new(&parser);
         let area = Rect::new(0, 0, 80, 5);
         let mut buf = Buffer::empty(area);
-
-        // Should not panic, just render from start
         view.render(area, &mut buf);
+        parser.set_scrollback(0);
+    }
+
+    #[test]
+    fn test_vt100_set_scrollback_shows_history() {
+        let mut parser = vt100::Parser::new(5, 20, 100);
+        // Write 10 lines to 5-row screen with 100-line scrollback
+        for i in 0..10 {
+            parser.process(format!("Line {i}\n").as_bytes());
+        }
+
+        // Without scrollback set, screen shows latest content (Line 5-9)
+        let contents = parser.screen().contents();
+        assert!(contents.contains("Line 9"), "Should see Line 9: {contents}");
+        assert!(
+            !contents.contains("Line 0"),
+            "Should NOT see Line 0 without scrollback: {contents}"
+        );
+
+        // With scrollback set to 5, should see earlier history
+        parser.set_scrollback(5);
+        let scrolled_contents = parser.screen().contents();
+        assert!(
+            scrolled_contents.contains("Line 4"),
+            "Should see Line 4 with scrollback=5: {scrolled_contents}"
+        );
+
+        // Reset scrollback
+        parser.set_scrollback(0);
     }
 
     mod snapshots {

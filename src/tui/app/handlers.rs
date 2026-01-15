@@ -353,7 +353,8 @@ impl TuiApp {
         if let Some(parser) = self.terminal_buffers.get_mut(&id) {
             parser.process(data);
         }
-        self.scroll_offsets.insert(id, 0);
+        // Follow mode: sessions at bottom (offset=0 or absent) stay at bottom
+        // Scrolled back: preserve position (no scroll_offsets.insert here)
         // Detect "Claude Code" for auto-input ready state
         if let Some((session_id, _)) = &self.pending_auto_input
             && *session_id == id
