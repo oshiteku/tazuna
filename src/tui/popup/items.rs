@@ -2,8 +2,13 @@
 
 use std::path::PathBuf;
 
-use ratatui::style::Color;
+use ratatui::{
+    style::{Color, Style},
+    text::{Line, Span},
+    widgets::ListItem,
+};
 
+use crate::tui::components::ListItemRenderable;
 use crate::tui::tabs::StatusIndicator;
 use crate::worktree::GitWorktreeStatus;
 
@@ -144,6 +149,79 @@ impl SessionItem {
     pub fn pending(mut self, is_pending: bool) -> Self {
         self.is_pending = is_pending;
         self
+    }
+}
+
+// ListItemRenderable implementations
+
+impl ListItemRenderable for SessionItem {
+    fn to_list_item(&self) -> ListItem<'_> {
+        let indicator = Span::styled(
+            format!("{} ", self.status.symbol()),
+            Style::default().fg(self.status.color()),
+        );
+        let name = Span::raw(&self.name);
+        let mut spans = vec![indicator, name];
+
+        if let Some(branch) = &self.branch {
+            spans.push(Span::styled(
+                format!(" ({branch})"),
+                Style::default().fg(Color::Gray),
+            ));
+        }
+
+        if self.is_pending {
+            spans.push(Span::styled(" [!]", Style::default().fg(Color::Red)));
+        }
+
+        ListItem::new(Line::from(spans))
+    }
+}
+
+impl ListItemRenderable for WorktreeItem {
+    fn to_list_item(&self) -> ListItem<'_> {
+        let indicator_color = self.status_color();
+        let indicator = Span::styled("◆ ", Style::default().fg(indicator_color));
+
+        let display_name = Span::styled(
+            &self.display_name[..8.min(self.display_name.len())],
+            Style::default().fg(Color::Yellow),
+        );
+        let branch = Span::styled(
+            format!(" ({})", self.branch),
+            Style::default().fg(Color::Gray),
+        );
+
+        let mut spans = vec![indicator, display_name, branch];
+
+        if let Some(status_str) = self.status_display() {
+            spans.push(Span::styled(
+                format!(" [{status_str}]"),
+                Style::default().fg(indicator_color),
+            ));
+        }
+
+        ListItem::new(Line::from(spans))
+    }
+}
+
+impl ListItemRenderable for IssueItem {
+    fn to_list_item(&self) -> ListItem<'_> {
+        let number = Span::styled(
+            format!("#{} ", self.number),
+            Style::default().fg(Color::Yellow),
+        );
+        let title = Span::raw(&self.title);
+        let mut spans = vec![number, title];
+
+        if !self.labels.is_empty() {
+            spans.push(Span::styled(
+                format!(" [{}]", self.labels),
+                Style::default().fg(Color::Magenta),
+            ));
+        }
+
+        ListItem::new(Line::from(spans))
     }
 }
 

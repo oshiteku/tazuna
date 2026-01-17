@@ -19,21 +19,26 @@ use super::state::AppState;
 use super::tuiapp::TuiApp;
 
 impl TuiApp {
+    // Layout slot indices for main view
+    const SLOT_TAB_BAR: usize = 0;
+    const SLOT_TERMINAL: usize = 1;
+    const SLOT_STATUS_BAR: usize = 2;
+
     /// Render UI
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
 
         // Layout: Tab bar | Terminal | Status bar
-        let chunks = Layout::vertical([
-            Constraint::Length(1), // Tab bar
-            Constraint::Min(1),    // Terminal
-            Constraint::Length(1), // Status bar
+        let areas = Layout::vertical([
+            Constraint::Length(1), // SLOT_TAB_BAR
+            Constraint::Min(1),    // SLOT_TERMINAL
+            Constraint::Length(1), // SLOT_STATUS_BAR
         ])
         .split(area);
 
-        self.render_tab_bar(frame, chunks[0]);
-        self.render_terminal(frame, chunks[1]);
-        self.render_status_bar(frame, chunks[2]);
+        self.render_tab_bar(frame, areas[Self::SLOT_TAB_BAR]);
+        self.render_terminal(frame, areas[Self::SLOT_TERMINAL]);
+        self.render_status_bar(frame, areas[Self::SLOT_STATUS_BAR]);
         self.render_popup(frame, area);
     }
 

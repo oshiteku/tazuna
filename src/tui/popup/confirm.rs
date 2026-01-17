@@ -8,6 +8,8 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Widget},
 };
 
+use crate::tui::components::{ButtonRow, button_presets};
+
 /// Confirm quit popup widget
 pub struct ConfirmQuitPopup {
     /// Selected option (false = No, true = Yes)
@@ -60,29 +62,13 @@ impl Widget for ConfirmQuitPopup {
         let msg = Line::from("All sessions will be terminated.");
         buf.set_line(inner.x + 1, inner.y, &msg, inner.width.saturating_sub(2));
 
-        // Options
-        let yes_style = if self.selected_yes {
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::Gray)
-        };
-        let no_style = if self.selected_yes {
-            Style::default().fg(Color::Gray)
-        } else {
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD)
-        };
-
-        let options = Line::from(vec![
-            Span::raw("  "),
-            Span::styled("[Y]es", yes_style),
-            Span::raw("   "),
-            Span::styled("[N]o", no_style),
-        ]);
-
+        // Options using ButtonRow
         if inner.height > 2 {
-            buf.set_line(inner.x, inner.y + 2, &options, inner.width);
+            let selected = usize::from(!self.selected_yes);
+            let buttons =
+                ButtonRow::new(&[button_presets::YES, button_presets::NO]).selected(selected);
+            let button_area = Rect::new(inner.x, inner.y + 2, inner.width, 1);
+            buttons.render(button_area, buf);
         }
     }
 }
@@ -186,30 +172,15 @@ impl Widget for ConfirmPermissionsPopup<'_> {
                 );
             }
 
-            // Options
+            // Options using ButtonRow
             if inner.height > 7 {
-                let yes_style = if self.selected_yes {
-                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::Gray)
-                };
-                let no_style = if self.selected_yes {
-                    Style::default().fg(Color::Gray)
-                } else {
-                    Style::default()
-                        .fg(Color::Green)
-                        .add_modifier(Modifier::BOLD)
-                };
-
-                let options = Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled("[Y]es, I understand the risks", yes_style),
-                    Span::raw("   "),
-                    Span::styled("[N]o, cancel", no_style),
-                ]);
-
+                let selected = usize::from(!self.selected_yes);
+                let buttons =
+                    ButtonRow::new(&[button_presets::YES_UNDERSTAND, button_presets::NO_CANCEL])
+                        .selected(selected);
                 let options_y = inner.y + inner.height.saturating_sub(2);
-                buf.set_line(inner.x, options_y, &options, inner.width);
+                let button_area = Rect::new(inner.x, options_y, inner.width, 1);
+                buttons.render(button_area, buf);
             }
         }
     }
