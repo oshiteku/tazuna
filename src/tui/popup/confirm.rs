@@ -5,10 +5,11 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Widget},
+    widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 
 use crate::tui::components::{ButtonRow, button_presets};
+use crate::tui::theme;
 
 /// Confirm quit popup widget
 pub struct ConfirmQuitPopup {
@@ -53,7 +54,8 @@ impl Widget for ConfirmQuitPopup {
         let block = Block::default()
             .title("Quit tazuna?")
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Yellow));
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme::BORDER_WARNING));
 
         let inner = block.inner(area);
         block.render(area, buf);
@@ -115,7 +117,8 @@ impl Widget for ConfirmPermissionsPopup<'_> {
         let block = Block::default()
             .title(" ⚠ Dangerous Permissions Mode ")
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Yellow));
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme::BORDER_WARNING));
 
         let inner = block.inner(area);
         block.render(area, buf);

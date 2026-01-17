@@ -4,7 +4,7 @@
 
 use ratatui::{
     style::{Color, Modifier, Style},
-    widgets::{Block, Borders},
+    widgets::{Block, BorderType, Borders},
 };
 
 /// Border color when element is focused.
@@ -12,6 +12,12 @@ pub const BORDER_FOCUSED: Color = Color::Cyan;
 
 /// Border color when element is not focused.
 pub const BORDER_UNFOCUSED: Color = Color::Gray;
+
+/// Border color for error popups.
+pub const BORDER_ERROR: Color = Color::Red;
+
+/// Border color for warning/confirmation popups.
+pub const BORDER_WARNING: Color = Color::Yellow;
 
 /// Background color for highlighted/selected items.
 pub const HIGHLIGHT_BG: Color = Color::DarkGray;
@@ -37,6 +43,7 @@ pub fn focused_block(title: &str, focused: bool) -> Block<'_> {
     Block::default()
         .title(title)
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if focused {
             BORDER_FOCUSED
         } else {

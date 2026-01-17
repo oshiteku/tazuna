@@ -1,5 +1,5 @@
 ---
-source: src/tui/app.rs
+source: src/tui/app/tuiapp_tests.rs
 expression: output
 ---
 [R]×[R] [W+B]f[W+B]e[W+B]a[W+B]t[W+B]u[W+B]r[W+B]e[W+B]-[W+B]a[W+B]u[W+B]t[W+B]h[dG] [dG]|[dG]                                                                
@@ -11,12 +11,12 @@ expression: output
                                                                                 
                                                                                 
                                                                                 
-                    [Y]┌[Y] [Y]S[Y]e[Y]s[Y]s[Y]i[Y]o[Y]n[Y] [Y]T[Y]e[Y]r[Y]m[Y]i[Y]n[Y]a[Y]t[Y]e[Y]d[Y] [Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┐                    
+                    [Y]╭[Y] [Y]S[Y]e[Y]s[Y]s[Y]i[Y]o[Y]n[Y] [Y]T[Y]e[Y]r[Y]m[Y]i[Y]n[Y]a[Y]t[Y]e[Y]d[Y] [Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╮                    
                     [Y]│                                      [Y]│                    
                     [Y]│ [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]:[Gy] [W]f[W]e[W]a[W]t[W]u[W]r[W]e[W]-[W]a[W]u[W]t[W]h                [Y]│                    
                     [Y]│ [Gy]E[Gy]x[Gy]i[Gy]t[Gy] [Gy]c[Gy]o[Gy]d[Gy]e[Gy]:[Gy] [Gy]0                         [Y]│                    
                     [Y]│                                      [Y]│                    
-                    [Y]└[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┘                    
+                    [Y]╰[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╯                    
                                                                                 
                                                                                 
                                                                                 

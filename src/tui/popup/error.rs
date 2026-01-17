@@ -5,8 +5,10 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Widget},
+    widgets::{Block, BorderType, Borders, Clear, Widget},
 };
+
+use crate::tui::theme;
 
 /// Error popup widget
 pub struct ErrorPopup<'a> {
@@ -29,7 +31,8 @@ impl Widget for ErrorPopup<'_> {
         let block = Block::default()
             .title(" Error ")
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Red));
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme::BORDER_ERROR));
 
         let inner = block.inner(area);
         block.render(area, buf);
@@ -109,7 +112,8 @@ impl Widget for SessionTerminatedPopup<'_> {
         let block = Block::default()
             .title(" Session Terminated ")
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Yellow));
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme::BORDER_WARNING));
 
         let inner = block.inner(area);
         block.render(area, buf);
