@@ -3,13 +3,14 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, StatefulWidget, Widget},
+    widgets::{Clear, List, ListItem, StatefulWidget, Widget},
 };
 
 use super::state::ActionSelectPopupState;
 use crate::github::{ActionChoice, ActionType};
+use crate::tui::theme::{self, BlockVariant};
 
 /// Action selection popup widget
 ///
@@ -100,18 +101,9 @@ impl StatefulWidget for ActionSelectPopup<'_> {
         );
 
         let list = List::new(items)
-            .block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan)),
-            )
-            .highlight_style(
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+            .block(theme::block(&title, BlockVariant::Focused))
+            .highlight_style(theme::highlight_style(true))
+            .highlight_symbol(theme::HIGHLIGHT_SYMBOL);
 
         StatefulWidget::render(list, area, buf, &mut state.list_state);
     }

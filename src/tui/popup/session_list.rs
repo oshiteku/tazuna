@@ -3,12 +3,13 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::Style,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, StatefulWidget, Widget},
+    widgets::{Clear, List, ListItem, ListState, StatefulWidget, Widget},
 };
 
 use super::items::SessionItem;
+use crate::tui::theme::{self, BlockVariant};
 
 /// Session list popup widget
 pub struct SessionListPopup<'a> {
@@ -58,18 +59,9 @@ impl StatefulWidget for SessionListPopup<'_> {
             .collect();
 
         let list = List::new(items)
-            .block(
-                Block::default()
-                    .title(self.title)
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan)),
-            )
-            .highlight_style(
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+            .block(theme::block(self.title, BlockVariant::Focused))
+            .highlight_style(theme::highlight_style(true))
+            .highlight_symbol(theme::HIGHLIGHT_SYMBOL);
 
         StatefulWidget::render(list, area, buf, state);
     }

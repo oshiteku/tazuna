@@ -183,15 +183,15 @@ impl TuiApp {
         use ratatui::{
             layout::Alignment,
             style::{Color, Style},
-            widgets::{Block, Borders, Clear, Paragraph, StatefulWidget},
+            widgets::{Clear, Paragraph, StatefulWidget},
         };
         use throbber_widgets_tui::{Throbber, WhichUse};
 
+        use crate::tui::theme::{self, BlockVariant};
+
         let popup_area = centered_rect(50, 7, area);
-        let block = Block::default()
-            .title(format!(" Issue #{issue_number} "))
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan));
+        let title = format!(" Issue #{issue_number} ");
+        let block = theme::block(&title, BlockVariant::Focused);
         let inner = block.inner(popup_area);
         frame.render_widget(Clear, popup_area);
         frame.render_widget(block, popup_area);

@@ -90,7 +90,14 @@ impl<T: ListItemRenderable> StatefulWidget for SelectableList<'_, T> {
             .collect();
 
         let list = List::new(items)
-            .block(theme::focused_block(self.title, self.focused))
+            .block(theme::block(
+                self.title,
+                if self.focused {
+                    theme::BlockVariant::Focused
+                } else {
+                    theme::BlockVariant::Unfocused
+                },
+            ))
             .highlight_style(theme::highlight_style(self.focused))
             .highlight_symbol(theme::highlight_symbol(self.focused));
 

@@ -62,7 +62,14 @@ impl<'a> TextInput<'a> {
 
 impl Widget for TextInput<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let block = theme::focused_block(self.title, self.focused);
+        let block = theme::block(
+            self.title,
+            if self.focused {
+                theme::BlockVariant::Focused
+            } else {
+                theme::BlockVariant::Unfocused
+            },
+        );
         let inner = block.inner(area);
         block.render(area, buf);
 

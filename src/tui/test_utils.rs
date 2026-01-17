@@ -239,10 +239,12 @@ mod tests {
 
     #[test]
     fn test_render_stateful_to_snapshot() {
-        use ratatui::widgets::{Block, Borders, List, ListItem};
+        use ratatui::widgets::{List, ListItem};
+
+        use crate::tui::theme::{self, BlockVariant};
 
         let items = vec![ListItem::new("Item 1"), ListItem::new("Item 2")];
-        let list = List::new(items).block(Block::default().borders(Borders::ALL));
+        let list = List::new(items).block(theme::block("Test", BlockVariant::Focused));
         let mut state = mock_list_state(Some(0));
 
         let snapshot = render_stateful_to_snapshot(list, &mut state, 20, 5);

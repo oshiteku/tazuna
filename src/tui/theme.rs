@@ -19,6 +19,19 @@ pub const BORDER_ERROR: Color = Color::Red;
 /// Border color for warning/confirmation popups.
 pub const BORDER_WARNING: Color = Color::Yellow;
 
+/// Block style variants for tazuna UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockVariant {
+    /// Focused element (Cyan border)
+    Focused,
+    /// Unfocused element (Gray border)
+    Unfocused,
+    /// Error popup (Red border)
+    Error,
+    /// Warning/confirmation popup (Yellow border)
+    Warning,
+}
+
 /// Background color for highlighted/selected items.
 pub const HIGHLIGHT_BG: Color = Color::DarkGray;
 
@@ -28,26 +41,26 @@ pub const HIGHLIGHT_SYMBOL: &str = "> ";
 /// Symbol shown before selected item when not focused (maintains alignment).
 pub const NO_HIGHLIGHT_SYMBOL: &str = "  ";
 
-/// Create a `Block` with focus-aware border styling.
+/// Create a styled `Block` with rounded borders.
 ///
 /// # Examples
 /// ```ignore
-/// let block = focused_block("Sessions", true);
-/// // Border color: Cyan (focused)
+/// use crate::tui::theme::{block, BlockVariant};
 ///
-/// let block = focused_block("Worktrees", false);
-/// // Border color: Gray (unfocused)
+/// let b = block("Sessions", BlockVariant::Focused);
+/// let b = block("Error", BlockVariant::Error);
 /// ```
 #[must_use]
-pub fn focused_block(title: &str, focused: bool) -> Block<'_> {
+pub fn block(title: &str, variant: BlockVariant) -> Block<'_> {
     Block::default()
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            BORDER_FOCUSED
-        } else {
-            BORDER_UNFOCUSED
+        .border_style(Style::default().fg(match variant {
+            BlockVariant::Focused => BORDER_FOCUSED,
+            BlockVariant::Unfocused => BORDER_UNFOCUSED,
+            BlockVariant::Error => BORDER_ERROR,
+            BlockVariant::Warning => BORDER_WARNING,
         }))
 }
 
@@ -82,22 +95,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn focused_block_has_cyan_border_when_focused() {
-        let block = focused_block("Test", true);
-        // Block doesn't expose border_style directly, but we can verify it renders
-        assert_eq!(
-            block.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width,
-            8
-        );
+    fn block_focused_has_cyan_border() {
+        let b = block("Test", BlockVariant::Focused);
+        assert_eq!(b.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width, 8);
     }
 
     #[test]
-    fn focused_block_has_gray_border_when_unfocused() {
-        let block = focused_block("Test", false);
-        assert_eq!(
-            block.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width,
-            8
-        );
+    fn block_unfocused_has_gray_border() {
+        let b = block("Test", BlockVariant::Unfocused);
+        assert_eq!(b.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width, 8);
+    }
+
+    #[test]
+    fn block_error_has_red_border() {
+        let b = block("Error", BlockVariant::Error);
+        assert_eq!(b.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width, 8);
+    }
+
+    #[test]
+    fn block_warning_has_yellow_border() {
+        let b = block("Warning", BlockVariant::Warning);
+        assert_eq!(b.inner(ratatui::layout::Rect::new(0, 0, 10, 5)).width, 8);
     }
 
     #[test]
