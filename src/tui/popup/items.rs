@@ -216,7 +216,7 @@ impl ListItemRenderable for IssueItem {
 
         if !self.labels.is_empty() {
             spans.push(Span::styled(
-                format!(" [{}]", self.labels),
+                format!(" {}", self.labels),
                 Style::default().fg(Color::Magenta),
             ));
         }
