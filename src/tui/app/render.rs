@@ -65,8 +65,13 @@ impl TuiApp {
     }
 
     fn render_status_bar(&self, frame: &mut Frame, area: ratatui::layout::Rect) {
-        let mut status_bar = StatusBar::new(self.sessions.len(), self.max_sessions)
-            .notifications(self.pending_count());
+        let mut status_bar =
+            StatusBar::new(self.sessions.len()).notifications(self.pending_count());
+
+        if let Some(cost) = self.today_cost {
+            status_bar = status_bar.today_cost(cost);
+        }
+
         if let Some(session) = self.sessions.get(self.active_idx) {
             status_bar = status_bar.active_session(&session.name);
             if let Some(branch) = &session.branch {

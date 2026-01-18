@@ -2,4 +2,4 @@
 source: src/tui/status_bar.rs
 expression: "render_to_snapshot(status, 60, 1)"
 ---
-[Gy] [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]s[Gy]:[Gy] [C]2[C]/[C]1[C]0[Gy] [Gy]|[Gy] [Gy]A[Gy]c[Gy]t[Gy]i[Gy]v[Gy]e[Gy]:[Gy] [G]m[G]y[G]-[G]s[G]e[G]s[G]s[G]i[G]o[G]n[Gy] [Gy]([Gy]m[Gy]a[Gy]i[Gy]n[Gy])
+[Gy] [Gy][[C]2[Gy]][Gy] [G]m[G]y[G]-[G]s[G]e[G]s[G]s[G]i[G]o[G]n[Gy] [Gy]([Gy]m[Gy]a[Gy]i[Gy]n[Gy])

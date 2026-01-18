@@ -159,4 +159,6 @@ pub enum SessionCommand {
         /// Issue number to generate actions for
         issue_number: u32,
     },
+    /// Fetch today's usage cost from ccusage
+    FetchCostAsync,
 }

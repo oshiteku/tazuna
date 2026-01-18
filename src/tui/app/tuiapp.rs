@@ -32,8 +32,6 @@ pub struct TuiApp {
     pub(super) cmd_tx: mpsc::Sender<SessionCommand>,
     /// Terminal size (rows, cols)
     pub(super) size: (u16, u16),
-    /// Maximum sessions
-    pub(super) max_sessions: usize,
     /// Workspace popup state (combined sessions + worktrees + issues)
     pub(super) popup_state: WorkspacePopupState,
     /// Cached worktree list (refreshed on popup open)
@@ -62,6 +60,8 @@ pub struct TuiApp {
     pub(super) action_select_state: ActionSelectPopupState,
     /// Throbber state for `IssueLoading` popup
     pub(super) issue_loading_throbber: throbber_widgets_tui::ThrobberState,
+    /// Today's usage cost (from ccusage)
+    pub(super) today_cost: Option<f64>,
 }
 
 impl TuiApp {
@@ -69,7 +69,6 @@ impl TuiApp {
     #[must_use]
     pub fn new(
         cmd_tx: mpsc::Sender<SessionCommand>,
-        max_sessions: usize,
         terminal_bell: bool,
         default_args: Vec<String>,
     ) -> Self {
@@ -80,7 +79,6 @@ impl TuiApp {
             terminal_buffers: HashMap::new(),
             cmd_tx,
             size: (24, 80),
-            max_sessions,
             popup_state: WorkspacePopupState::new(),
             worktrees: Vec::new(),
             issues: Vec::new(),
@@ -95,6 +93,7 @@ impl TuiApp {
             auto_input_next_at: None,
             action_select_state: ActionSelectPopupState::new(),
             issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
+            today_cost: None,
         }
     }
 

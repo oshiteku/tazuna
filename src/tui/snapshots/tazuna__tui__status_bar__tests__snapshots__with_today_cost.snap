@@ -1,0 +1,5 @@
+---
+source: src/tui/status_bar.rs
+expression: "render_to_snapshot(status, 50, 1)"
+---
+[Gy] [Gy][[C]1[Gy]][Gy]                                   [C]$[C]7[C].[C]5[C]0[Gy] [Gy]t[Gy]o[Gy]d[Gy]a[Gy]y
