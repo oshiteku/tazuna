@@ -33,9 +33,9 @@ impl<'a> IssueLoadingPopup<'a> {
 impl PopupSizing for IssueLoadingPopup<'_> {
     fn size_hint(&self) -> SizeHint {
         // Static: title + throbber + cancel hint
-        SizeHint::percent(50, 7)
-            .with_min_width(40)
-            .with_min_height(5)
+        SizeHint::percent(0, 0)
+            .with_min_width(30)
+            .with_min_height(6)
     }
 }
 
@@ -61,13 +61,22 @@ impl StatefulWidget for IssueLoadingPopup<'_> {
         ])
         .split(inner);
 
-        // Render throbber
+        // Render throbber (centered)
         let throbber = Throbber::default()
             .label(self.message)
             .style(Style::default().fg(Color::Cyan))
             .throbber_style(Style::default().fg(Color::Yellow))
             .use_type(WhichUse::Spin);
-        StatefulWidget::render(throbber, chunks[1], buf, state);
+        // spinner(1) + space(1) + label (clamped to area width)
+        let label_len = u16::try_from(self.message.len()).unwrap_or(u16::MAX);
+        let content_width = 2_u16.saturating_add(label_len).min(chunks[1].width);
+        let centered_area = Rect {
+            x: chunks[1].x + chunks[1].width.saturating_sub(content_width) / 2,
+            y: chunks[1].y,
+            width: content_width,
+            height: 1,
+        };
+        StatefulWidget::render(throbber, centered_area, buf, state);
 
         // Render cancel hint
         Paragraph::new("[Esc: cancel]")
@@ -94,10 +103,10 @@ mod tests {
     fn issue_loading_popup_size_hint() {
         let popup = IssueLoadingPopup::new(1, "test");
         let hint = popup.size_hint();
-        assert_eq!(hint.percent_x, 50);
-        assert_eq!(hint.percent_y, 7);
-        assert_eq!(hint.min_width, Some(40));
-        assert_eq!(hint.min_height, Some(5));
+        assert_eq!(hint.percent_x, 0);
+        assert_eq!(hint.percent_y, 0);
+        assert_eq!(hint.min_width, Some(30));
+        assert_eq!(hint.min_height, Some(6));
     }
 
     #[test]
