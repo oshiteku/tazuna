@@ -63,16 +63,16 @@ impl StatefulWidget for WorkspacePopup<'_> {
             vec![
                 Constraint::Length(3),      // Input
                 Constraint::Percentage(30), // Sessions
-                Constraint::Percentage(25), // Worktrees
-                Constraint::Min(4),         // Issues
+                Constraint::Percentage(30), // Worktrees
+                Constraint::Percentage(30), // Issues
                 Constraint::Length(1),      // Spinner
             ]
         } else {
             vec![
                 Constraint::Length(3),      // Input
                 Constraint::Percentage(30), // Sessions
-                Constraint::Percentage(25), // Worktrees
-                Constraint::Min(5),         // Issues
+                Constraint::Percentage(30), // Worktrees
+                Constraint::Percentage(30), // Issues
             ]
         };
 
