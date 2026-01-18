@@ -1,0 +1,11 @@
+---
+source: src/tui/welcome.rs
+expression: "render_to_snapshot(screen, 80, 10)"
+---
+                                                                                
+                                                                                
+                                                                                
+                                [dG]W[dG]e[dG]l[dG]c[dG]o[dG]m[dG]e[dG] [dG]t[dG]o[dG] [dG]t[dG]a[dG]z[dG]u[dG]n[dG]a                               
+                                                                                
+                         [dG]P[dG]r[dG]e[dG]s[dG]s[dG] [dG]C[dG]t[dG]r[dG]l[dG]+[dG]s[dG] [dG]t[dG]o[dG] [dG]o[dG]p[dG]e[dG]n[dG] [dG]W[dG]o[dG]r[dG]k[dG]s[dG]p[dG]a[dG]c[dG]e                         
+                          [dG]a[dG]n[dG]d[dG] [dG]c[dG]r[dG]e[dG]a[dG]t[dG]e[dG] [dG]y[dG]o[dG]u[dG]r[dG] [dG]f[dG]i[dG]r[dG]s[dG]t[dG] [dG]s[dG]e[dG]s[dG]s[dG]i[dG]o[dG]n
