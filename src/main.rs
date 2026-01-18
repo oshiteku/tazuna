@@ -89,11 +89,11 @@ async fn run_notify() -> Result<()> {
 
 /// Run the TUI application
 async fn run_tui() -> Result<()> {
-    // Initialize tracing
-    tracing_subscriber::fmt::init();
-
-    // Load configuration
+    // Load configuration first (needed for log directory)
     let config = Config::load()?;
+
+    // Initialize file-based logging (avoids TUI corruption from stdout)
+    let _log_guard = tazuna::logging::init_file_logging(&config.log_directory())?;
 
     // Setup channels
     let (event_tx, event_rx) = mpsc::channel(256);
