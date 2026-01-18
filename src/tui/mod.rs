@@ -9,6 +9,7 @@ pub mod status_bar;
 pub mod tabs;
 pub mod terminal;
 pub mod theme;
+pub mod welcome;
 
 #[cfg(test)]
 pub mod test_utils;

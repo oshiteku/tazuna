@@ -52,6 +52,11 @@ impl TuiApp {
     }
 
     fn render_terminal(&mut self, frame: &mut Frame, area: ratatui::layout::Rect) {
+        if self.sessions.is_empty() {
+            frame.render_widget(crate::tui::welcome::WelcomeScreen::new(), area);
+            return;
+        }
+
         let Some(session) = self.sessions.get(self.active_idx) else {
             return;
         };
