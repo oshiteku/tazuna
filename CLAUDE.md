@@ -2,10 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project Requirements
-
-see @requirements.md
-
 ## Issue-Driven Development
 
 MUST: Follow the workflow below to proceed with the task.
@@ -38,3 +34,22 @@ cargo build
 cargo test
 cargo tarpaulin --skip-clean --fail-under 85
 ```
+
+## Installation
+
+```bash
+cargo install --path .
+```
+
+### Dependencies
+- `gh` (GitHub CLI) - issue/PR workflow
+- `bunx ccusage` - API usage tracking
+
+## Key Bindings (Quick Reference)
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+s` | Workspace popup |
+| `Ctrl+w` | Terminate session |
+| `Ctrl+n/p` | Switch sessions |
+| `Ctrl+q` | Quit |

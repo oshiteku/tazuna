@@ -9,6 +9,12 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 - Claude Code hooks-based notifications
 - Tab/popup UI with ratatui
 
+## Installation
+
+```bash
+cargo install --path .
+```
+
 ## Plugin Setup
 
 tazuna uses a Claude Code plugin for hooks integration (notifications, permission requests, etc.).
@@ -38,7 +44,6 @@ tazuna uses a Claude Code plugin for hooks integration (notifications, permissio
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+t` | Create new session |
 | `Ctrl+w` | Terminate current session |
 | `Ctrl+n` / `Ctrl+p` | Switch to next/previous session |
 | `Ctrl+s` | Display workspace popup |
@@ -54,6 +59,8 @@ tazuna uses a Claude Code plugin for hooks integration (notifications, permissio
 | `Ctrl+g` | Cancel (close popup) |
 | `Tab` / `Shift+Tab` | Switch section |
 | `↑` / `↓` | Navigate within section |
+| `d` | Delete worktree (Worktrees section) |
+| `p` | Pull worktree (Worktrees section) |
 
 ### Text Selection
 
@@ -119,10 +126,6 @@ prek install
 ```
 
 Hooks: `cargo fmt`, `cargo clippy`, `typos`, `trailing-whitespace`, etc.
-
-## Documentation
-
-See [requirements.md](./requirements.md) for detailed specifications.
 
 ## License
 
