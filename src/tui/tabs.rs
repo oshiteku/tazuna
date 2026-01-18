@@ -9,6 +9,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Widget,
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::session::SessionStatus;
 
@@ -73,6 +74,36 @@ impl TabItem {
             status,
         }
     }
+}
+
+/// Tab display width constants
+const INDICATOR_WIDTH: u16 = 2; // "● " (symbol + space)
+const SEPARATOR_WIDTH: u16 = 3; // " | "
+
+/// Calculate display width of a single tab
+///
+/// Width = indicator(2) + `title.width()` + separator(3)
+#[must_use]
+pub fn tab_display_width(tab: &TabItem) -> u16 {
+    #[allow(clippy::cast_possible_truncation)]
+    let title_width = tab.title.width() as u16;
+    INDICATOR_WIDTH + title_width + SEPARATOR_WIDTH
+}
+
+/// Find tab index at given column position
+///
+/// Returns `Some(index)` if column falls within a tab's bounds, `None` otherwise.
+#[must_use]
+pub fn find_tab_at_column(tabs: &[TabItem], column: u16) -> Option<usize> {
+    let mut x = 0u16;
+    for (i, tab) in tabs.iter().enumerate() {
+        let width = tab_display_width(tab);
+        if column < x + width {
+            return Some(i);
+        }
+        x += width;
+    }
+    None
 }
 
 /// Tab bar widget displaying session tabs
@@ -142,6 +173,97 @@ mod tests {
     use super::*;
     use crate::tui::test_utils::buffer_to_text;
     use rstest::rstest;
+
+    // TDD: tab_display_width tests
+    mod tab_display_width_tests {
+        use super::*;
+
+        #[test]
+        fn ascii_title() {
+            // "● session-1 | " = indicator(2) + title(9) + sep(3) = 14
+            let tab = TabItem::new("session-1", StatusIndicator::Running);
+            assert_eq!(tab_display_width(&tab), 14);
+        }
+
+        #[test]
+        fn cjk_title() {
+            // "● 日本語 | " = indicator(2) + title(6: each CJK = 2 cells) + sep(3) = 11
+            let tab = TabItem::new("日本語", StatusIndicator::Running);
+            assert_eq!(tab_display_width(&tab), 11);
+        }
+
+        #[test]
+        fn emoji_title() {
+            // "● 🎉test | " = indicator(2) + title(2+4=6) + sep(3) = 11
+            let tab = TabItem::new("🎉test", StatusIndicator::Running);
+            assert_eq!(tab_display_width(&tab), 11);
+        }
+
+        #[test]
+        fn empty_title() {
+            // "●  | " = indicator(2) + title(0) + sep(3) = 5
+            let tab = TabItem::new("", StatusIndicator::Running);
+            assert_eq!(tab_display_width(&tab), 5);
+        }
+    }
+
+    // TDD: find_tab_at_column tests
+    mod find_tab_at_column_tests {
+        use super::*;
+
+        #[test]
+        fn single_tab_in_bounds() {
+            let tabs = vec![TabItem::new("test", StatusIndicator::Running)];
+            // "● test | " = 2 + 4 + 3 = 9
+            assert_eq!(find_tab_at_column(&tabs, 0), Some(0));
+            assert_eq!(find_tab_at_column(&tabs, 8), Some(0));
+        }
+
+        #[test]
+        fn single_tab_out_of_bounds() {
+            let tabs = vec![TabItem::new("test", StatusIndicator::Running)];
+            // width = 9, so column 9+ should return None
+            assert_eq!(find_tab_at_column(&tabs, 9), None);
+            assert_eq!(find_tab_at_column(&tabs, 100), None);
+        }
+
+        #[test]
+        fn multiple_tabs_variable_width() {
+            let tabs = vec![
+                TabItem::new("a", StatusIndicator::Running), // width = 2+1+3 = 6
+                TabItem::new("日本語", StatusIndicator::Running), // width = 2+6+3 = 11
+                TabItem::new("test", StatusIndicator::Running), // width = 2+4+3 = 9
+            ];
+            // tab0: [0, 5]
+            assert_eq!(find_tab_at_column(&tabs, 0), Some(0));
+            assert_eq!(find_tab_at_column(&tabs, 5), Some(0));
+            // tab1: [6, 16]
+            assert_eq!(find_tab_at_column(&tabs, 6), Some(1));
+            assert_eq!(find_tab_at_column(&tabs, 16), Some(1));
+            // tab2: [17, 25]
+            assert_eq!(find_tab_at_column(&tabs, 17), Some(2));
+            assert_eq!(find_tab_at_column(&tabs, 25), Some(2));
+            // out of bounds
+            assert_eq!(find_tab_at_column(&tabs, 26), None);
+        }
+
+        #[test]
+        fn empty_tabs() {
+            let tabs: Vec<TabItem> = vec![];
+            assert_eq!(find_tab_at_column(&tabs, 0), None);
+        }
+
+        #[test]
+        fn boundary_between_tabs() {
+            let tabs = vec![
+                TabItem::new("ab", StatusIndicator::Running), // width = 2+2+3 = 7
+                TabItem::new("cd", StatusIndicator::Running), // width = 2+2+3 = 7
+            ];
+            // tab0: [0, 6], tab1: [7, 13]
+            assert_eq!(find_tab_at_column(&tabs, 6), Some(0));
+            assert_eq!(find_tab_at_column(&tabs, 7), Some(1));
+        }
+    }
 
     #[test]
     fn test_tab_bar_empty() {
