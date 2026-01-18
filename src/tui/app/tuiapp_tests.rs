@@ -3734,3 +3734,17 @@ fn test_scroll_up_down() {
     app.scroll(10);
     assert_eq!(app.scroll_offsets.get(&id).copied(), Some(0));
 }
+
+#[tokio::test]
+async fn test_dispatch_show_workspace_selects_cached_issues() {
+    let (mut app, _rx) = create_test_app();
+    // Pre-populate cached issues
+    for i in 1..=3_u32 {
+        app.issues.push(IssueItem::new(i, format!("Issue {i}"), ""));
+    }
+
+    app.dispatch(AppAction::ShowWorkspacePopup).await.unwrap();
+
+    assert_eq!(app.state, AppState::WorkspacePopup);
+    assert_eq!(app.popup_state.issue_list.selected(), Some(0));
+}
