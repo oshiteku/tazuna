@@ -60,7 +60,7 @@ impl PopupSizing for ActionSelectPopup<'_> {
         // Dynamic: min_height based on choices count
         // border(2) + choices + padding(1)
         let min_height = (self.choices.len() + 4).min(20) as u16;
-        SizeHint::percent(80, 40)
+        SizeHint::percent(80, 80)
             .with_min_width(60)
             .with_min_height(min_height)
     }

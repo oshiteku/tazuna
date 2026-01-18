@@ -59,7 +59,7 @@ impl PopupSizing for WorkspacePopup<'_> {
         let worktrees_height = self.worktrees.len().clamp(1, 5);
         let issues_height = self.issues.len().clamp(1, 5);
         let min_height = (3 + sessions_height + worktrees_height + issues_height + 6) as u16;
-        SizeHint::percent(60, 70)
+        SizeHint::percent(80, 80)
             .with_min_width(50)
             .with_min_height(min_height.min(25))
     }

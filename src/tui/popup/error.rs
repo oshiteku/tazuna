@@ -32,7 +32,7 @@ impl PopupSizing for ErrorPopup<'_> {
         let line_count = self.message.lines().count().max(1);
         // border(2) + message lines + hint(1) + padding(1)
         let min_height = (line_count + 4).min(20) as u16;
-        SizeHint::percent(50, 30)
+        SizeHint::percent(0, 0)
             .with_min_width(35)
             .with_min_height(min_height)
     }
@@ -118,7 +118,7 @@ impl<'a> SessionTerminatedPopup<'a> {
 impl PopupSizing for SessionTerminatedPopup<'_> {
     fn size_hint(&self) -> SizeHint {
         // Static: fixed content (session name, exit code, hint)
-        SizeHint::percent(50, 25)
+        SizeHint::percent(0, 0)
             .with_min_width(40)
             .with_min_height(7)
     }

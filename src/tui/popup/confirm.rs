@@ -51,7 +51,7 @@ impl Default for ConfirmQuitPopup {
 impl PopupSizing for ConfirmQuitPopup {
     fn size_hint(&self) -> SizeHint {
         // Static: fixed content (message + buttons)
-        SizeHint::percent(40, 20)
+        SizeHint::percent(0, 0)
             .with_min_width(35)
             .with_min_height(5)
     }
@@ -119,7 +119,7 @@ impl<'a> ConfirmPermissionsPopup<'a> {
 impl PopupSizing for ConfirmPermissionsPopup<'_> {
     fn size_hint(&self) -> SizeHint {
         // Static: fixed content (warning message, branch, details, buttons)
-        SizeHint::percent(60, 35)
+        SizeHint::percent(0, 0)
             .with_min_width(50)
             .with_min_height(10)
     }

@@ -7,7 +7,6 @@ mod confirm;
 mod error;
 mod issue_loading;
 mod items;
-mod session_list;
 mod state;
 mod workspace;
 
@@ -87,7 +86,6 @@ pub use error::{ErrorPopup, SessionTerminatedPopup};
 pub use issue_loading::IssueLoadingPopup;
 // SizeHint and PopupSizing are exported at module level (no need for re-export)
 pub use items::{IssueItem, SessionItem, WorktreeItem};
-pub use session_list::SessionListPopup;
 pub use state::{ActionSelectPopupState, LoadingOperation, PopupSection, WorkspacePopupState};
 pub use workspace::WorkspacePopup;
 
