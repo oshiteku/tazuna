@@ -7,10 +7,10 @@ use ratatui::{
 };
 use throbber_widgets_tui::{Throbber, WhichUse};
 
-use crate::tui::components::{SelectableList, TextInput};
-
 use super::items::{IssueItem, SessionItem, WorktreeItem};
 use super::state::{PopupSection, WorkspacePopupState};
+use super::{PopupSizing, SizeHint};
+use crate::tui::components::{SelectableList, TextInput};
 
 /// Combined workspace popup widget (sessions + worktrees + issues + branch input)
 pub struct WorkspacePopup<'a> {
@@ -47,6 +47,21 @@ impl<'a> WorkspacePopup<'a> {
             cursor,
             section,
         }
+    }
+}
+
+impl PopupSizing for WorkspacePopup<'_> {
+    #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 25
+    fn size_hint(&self) -> SizeHint {
+        // Dynamic: can adjust based on section item counts
+        // Input(3) + Sessions(min 3) + Worktrees(min 3) + Issues(min 3) + padding
+        let sessions_height = self.sessions.len().clamp(1, 5);
+        let worktrees_height = self.worktrees.len().clamp(1, 5);
+        let issues_height = self.issues.len().clamp(1, 5);
+        let min_height = (3 + sessions_height + worktrees_height + issues_height + 6) as u16;
+        SizeHint::percent(60, 70)
+            .with_min_width(50)
+            .with_min_height(min_height.min(25))
     }
 }
 

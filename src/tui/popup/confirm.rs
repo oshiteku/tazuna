@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Clear, Widget},
 };
 
+use super::{PopupSizing, SizeHint};
 use crate::tui::components::{ButtonRow, button_presets};
 use crate::tui::theme::{self, BlockVariant};
 
@@ -44,6 +45,15 @@ impl ConfirmQuitPopup {
 impl Default for ConfirmQuitPopup {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl PopupSizing for ConfirmQuitPopup {
+    fn size_hint(&self) -> SizeHint {
+        // Static: fixed content (message + buttons)
+        SizeHint::percent(40, 20)
+            .with_min_width(35)
+            .with_min_height(5)
     }
 }
 
@@ -103,6 +113,15 @@ impl<'a> ConfirmPermissionsPopup<'a> {
     pub fn select_no(mut self) -> Self {
         self.selected_yes = false;
         self
+    }
+}
+
+impl PopupSizing for ConfirmPermissionsPopup<'_> {
+    fn size_hint(&self) -> SizeHint {
+        // Static: fixed content (warning message, branch, details, buttons)
+        SizeHint::percent(60, 35)
+            .with_min_width(50)
+            .with_min_height(10)
     }
 }
 

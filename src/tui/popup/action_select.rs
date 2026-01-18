@@ -9,6 +9,7 @@ use ratatui::{
 };
 
 use super::state::ActionSelectPopupState;
+use super::{PopupSizing, SizeHint};
 use crate::github::{ActionChoice, ActionType};
 use crate::tui::theme::{self, BlockVariant};
 
@@ -50,6 +51,18 @@ impl<'a> ActionSelectPopup<'a> {
         } else {
             format!("{}...", &s[..max_len.saturating_sub(3)])
         }
+    }
+}
+
+impl PopupSizing for ActionSelectPopup<'_> {
+    #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 20
+    fn size_hint(&self) -> SizeHint {
+        // Dynamic: min_height based on choices count
+        // border(2) + choices + padding(1)
+        let min_height = (self.choices.len() + 4).min(20) as u16;
+        SizeHint::percent(80, 40)
+            .with_min_width(60)
+            .with_min_height(min_height)
     }
 }
 

@@ -9,7 +9,7 @@ use ratatui::{
 
 use crate::tui::popup::{
     ActionSelectPopup, ConfirmPermissionsPopup, ConfirmQuitPopup, ErrorPopup, IssueItem,
-    SessionItem, SessionTerminatedPopup, WorkspacePopup, centered_rect,
+    PopupSizing, SessionItem, SessionTerminatedPopup, WorkspacePopup, centered_rect,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -86,7 +86,9 @@ impl TuiApp {
             AppState::WorkspacePopup => self.render_workspace_popup(frame, area),
             AppState::ConfirmQuit => self.render_confirm_quit(frame, area),
             AppState::ErrorPopup { ref message, .. } => {
-                frame.render_widget(ErrorPopup::new(message), centered_rect(50, 30, area));
+                let popup = ErrorPopup::new(message);
+                let popup_area = popup.compute_area(area);
+                frame.render_widget(popup, popup_area);
             }
             AppState::SessionTerminatedPopup {
                 session_id,
@@ -105,11 +107,8 @@ impl TuiApp {
                 ref choices,
             } => {
                 let popup = ActionSelectPopup::new(issue_number, choices);
-                frame.render_stateful_widget(
-                    popup,
-                    centered_rect(80, 40, area),
-                    &mut self.action_select_state,
-                );
+                let popup_area = popup.compute_area(area);
+                frame.render_stateful_widget(popup, popup_area, &mut self.action_select_state);
             }
             AppState::ConfirmPermissions {
                 ref branch,
@@ -121,7 +120,8 @@ impl TuiApp {
                 } else {
                     ConfirmPermissionsPopup::new(branch).select_no()
                 };
-                frame.render_widget(popup, centered_rect(60, 35, area));
+                let popup_area = popup.compute_area(area);
+                frame.render_widget(popup, popup_area);
             }
             AppState::Normal => {}
         }
@@ -148,7 +148,8 @@ impl TuiApp {
         let section = self.popup_state.section;
         let popup =
             WorkspacePopup::new(&session_items, &worktrees, &issues, &input, cursor, section);
-        frame.render_stateful_widget(popup, centered_rect(60, 70, area), &mut self.popup_state);
+        let popup_area = popup.compute_area(area);
+        frame.render_stateful_widget(popup, popup_area, &mut self.popup_state);
     }
 
     fn render_confirm_quit(&self, frame: &mut Frame, area: ratatui::layout::Rect) {
@@ -157,7 +158,8 @@ impl TuiApp {
         } else {
             ConfirmQuitPopup::new()
         };
-        frame.render_widget(popup, centered_rect(40, 20, area));
+        let popup_area = popup.compute_area(area);
+        frame.render_widget(popup, popup_area);
     }
 
     fn render_terminated_popup(
@@ -172,10 +174,9 @@ impl TuiApp {
             .iter()
             .find(|s| s.id == session_id)
             .map_or("Session", |s| &s.name);
-        frame.render_widget(
-            SessionTerminatedPopup::new(session_name, exit_code),
-            centered_rect(50, 25, area),
-        );
+        let popup = SessionTerminatedPopup::new(session_name, exit_code);
+        let popup_area = popup.compute_area(area);
+        frame.render_widget(popup, popup_area);
     }
 
     fn render_issue_loading(

@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Clear, Widget},
 };
 
+use super::{PopupSizing, SizeHint};
 use crate::tui::theme::{self, BlockVariant};
 
 /// Error popup widget
@@ -21,6 +22,19 @@ impl<'a> ErrorPopup<'a> {
     #[must_use]
     pub fn new(message: &'a str) -> Self {
         Self { message }
+    }
+}
+
+impl PopupSizing for ErrorPopup<'_> {
+    #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 20
+    fn size_hint(&self) -> SizeHint {
+        // Dynamic: min_height based on message line count
+        let line_count = self.message.lines().count().max(1);
+        // border(2) + message lines + hint(1) + padding(1)
+        let min_height = (line_count + 4).min(20) as u16;
+        SizeHint::percent(50, 30)
+            .with_min_width(35)
+            .with_min_height(min_height)
     }
 }
 
@@ -98,6 +112,15 @@ impl<'a> SessionTerminatedPopup<'a> {
             session_name,
             exit_code,
         }
+    }
+}
+
+impl PopupSizing for SessionTerminatedPopup<'_> {
+    fn size_hint(&self) -> SizeHint {
+        // Static: fixed content (session name, exit code, hint)
+        SizeHint::percent(50, 25)
+            .with_min_width(40)
+            .with_min_height(7)
     }
 }
 
