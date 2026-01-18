@@ -134,7 +134,7 @@ impl SlackPayload {
                 SlackBlock::Section {
                     text: SlackText {
                         text_type: "mrkdwn".to_string(),
-                        text: format!(":bell: *{message}*"),
+                        text: format!("*{message}*"),
                     },
                 },
                 SlackBlock::Context {
