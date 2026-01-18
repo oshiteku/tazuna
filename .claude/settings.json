@@ -33,13 +33,6 @@
       "Bash(cargo doc:*)",
       "Bash(cargo tarpaulin:*)",
       "WebFetch(domain:gitmoji.dev)"
-    ],
-    "deny": [
-      "Bash(git push:*)",
-      "Bash(cargo publish:*)",
-      "Bash(cargo login:*)",
-      "Bash(cargo yank:*)",
-      "Bash(cargo owner:*)"
     ]
   }
 }
