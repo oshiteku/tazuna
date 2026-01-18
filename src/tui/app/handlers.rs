@@ -3,11 +3,11 @@
 //! Contains session management methods and `SessionEvent` handlers.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ratatui::widgets::ListState;
 
 use crate::error::SessionError;
-use crate::notification::TerminalBell;
 use crate::session::{SessionCommand, SessionEvent, SessionId, SessionStatus};
 use crate::tui::popup::{ActionSelectPopupState, IssueItem, LoadingOperation, WorktreeItem};
 
@@ -167,6 +167,12 @@ impl TuiApp {
                 self.terminal_buffers.remove(&id);
                 self.scroll_offsets.remove(&id);
                 self.pending_sessions.remove(&id);
+
+                // Unregister from NotificationManager
+                self.notification_manager
+                    .lock()
+                    .await
+                    .unregister_session(&id);
 
                 // Adjust active_idx if needed
                 if self.active_idx >= self.sessions.len() && !self.sessions.is_empty() {
@@ -336,6 +342,17 @@ impl TuiApp {
         auto_input: Vec<crate::session::AutoInputStep>,
     ) {
         let name = format!("session-{}", self.sessions.len() + 1);
+
+        // Register session name with NotificationManager for webhook messages
+        // Only spawn if Tokio runtime is available (not in sync tests)
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let manager = Arc::clone(&self.notification_manager);
+            let name_clone = name.clone();
+            handle.spawn(async move {
+                manager.lock().await.register_session(id, name_clone);
+            });
+        }
+
         self.sessions.push(SessionSnapshot {
             id,
             name,
@@ -375,7 +392,16 @@ impl TuiApp {
 
     fn handle_title_changed(&mut self, id: SessionId, title: String) {
         if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
-            session.name = title;
+            session.name.clone_from(&title);
+
+            // Update session name in NotificationManager
+            // Only spawn if Tokio runtime is available (not in sync tests)
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let manager = Arc::clone(&self.notification_manager);
+                handle.spawn(async move {
+                    manager.lock().await.register_session(id, title);
+                });
+            }
         }
     }
 
@@ -446,12 +472,18 @@ impl TuiApp {
     fn handle_hook_received(&mut self, event: &crate::hooks::HookEvent) {
         if event.requires_attention() {
             self.mark_pending(&event.session_id);
-            if self.terminal_bell
-                && let Err(e) = TerminalBell::ring()
-            {
-                tracing::warn!("Failed to ring bell: {}", e);
-            }
         }
+
+        // Forward to NotificationManager (handles bell + webhook)
+        // Only spawn if Tokio runtime is available (not in sync tests)
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let event_clone = event.clone();
+            let manager = Arc::clone(&self.notification_manager);
+            handle.spawn(async move {
+                manager.lock().await.handle(event_clone).await;
+            });
+        }
+
         tracing::debug!(
             "Received hook event: {:?} from session {}",
             event.event_type,

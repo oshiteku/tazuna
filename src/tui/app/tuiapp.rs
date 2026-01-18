@@ -4,11 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Stdout;
+use std::sync::Arc;
 
 use ratatui::{Terminal, backend::CrosstermBackend};
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
+use crate::config::NotificationConfig;
 use crate::error::SessionError;
+use crate::notification::NotificationManager;
 use crate::session::{SessionCommand, SessionEvent, SessionId};
 use crate::tui::popup::{
     ActionSelectPopupState, IssueItem, LoadingOperation, WorkspacePopupState, WorktreeItem,
@@ -45,8 +48,6 @@ pub struct TuiApp {
     pub(super) quit_selected_yes: bool,
     /// Sessions with pending attention (awaiting user action)
     pub(super) pending_sessions: HashSet<SessionId>,
-    /// Terminal bell enabled
-    pub(super) terminal_bell: bool,
     /// Default arguments for Claude Code
     pub(super) default_args: Vec<String>,
     /// Scroll offset per session
@@ -67,6 +68,8 @@ pub struct TuiApp {
     pub(super) today_cost: Option<f64>,
     /// Last throbber animation tick
     pub(super) last_throbber_tick: std::time::Instant,
+    /// Notification manager for webhook/bell notifications
+    pub(super) notification_manager: Arc<Mutex<NotificationManager>>,
 }
 
 impl TuiApp {
@@ -74,9 +77,12 @@ impl TuiApp {
     #[must_use]
     pub fn new(
         cmd_tx: mpsc::Sender<SessionCommand>,
-        terminal_bell: bool,
+        notification_config: NotificationConfig,
         default_args: Vec<String>,
     ) -> Self {
+        let notification_manager =
+            Arc::new(Mutex::new(NotificationManager::new(notification_config)));
+
         Self {
             state: AppState::Normal,
             sessions: Vec::new(),
@@ -89,7 +95,6 @@ impl TuiApp {
             issues: Vec::new(),
             quit_selected_yes: false,
             pending_sessions: HashSet::new(),
-            terminal_bell,
             default_args,
             scroll_offsets: HashMap::new(),
             should_quit: false,
@@ -100,6 +105,7 @@ impl TuiApp {
             issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
             today_cost: None,
             last_throbber_tick: std::time::Instant::now(),
+            notification_manager,
         }
     }
 

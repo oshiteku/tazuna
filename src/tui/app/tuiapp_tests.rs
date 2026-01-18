@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
+use crate::config::NotificationConfig;
 use crate::session::SessionStatus;
 use crate::tui::popup::PopupSection;
 use crate::tui::tabs::{StatusIndicator, TabItem, tab_display_width};
@@ -18,7 +19,8 @@ use tokio::sync::mpsc;
 
 fn create_test_app() -> (TuiApp, mpsc::Receiver<SessionCommand>) {
     let (cmd_tx, cmd_rx) = mpsc::channel(16);
-    let app = TuiApp::new(cmd_tx, false, vec![]); // Disable bell, no default args
+    // Use default NotificationConfig (bell disabled, webhook disabled)
+    let app = TuiApp::new(cmd_tx, NotificationConfig::default(), vec![]);
     (app, cmd_rx)
 }
 
@@ -2261,7 +2263,11 @@ fn test_hook_received_non_attention_no_pending() {
 fn test_hook_received_with_bell_enabled() {
     // Note: Can't test actual bell output, but can verify no panic
     let (cmd_tx, _rx) = mpsc::channel(16);
-    let mut app = TuiApp::new(cmd_tx, true, vec![]); // bell enabled
+    let config = NotificationConfig {
+        terminal_bell: true,
+        ..NotificationConfig::default()
+    };
+    let mut app = TuiApp::new(cmd_tx, config, vec![]);
 
     let event = create_test_hook_event(crate::hooks::HookEventType::Notification, true);
     let session_id = event.session_id;
@@ -2627,7 +2633,7 @@ async fn test_dispatch_terminate_current_session_no_sessions() {
 fn test_new_stores_default_args() {
     let (cmd_tx, _rx) = mpsc::channel(16);
     let args = vec!["--dangerously-skip-permissions".to_string()];
-    let app = TuiApp::new(cmd_tx, false, args.clone());
+    let app = TuiApp::new(cmd_tx, NotificationConfig::default(), args.clone());
     assert_eq!(app.default_args(), &args);
 }
 
@@ -2635,7 +2641,7 @@ fn test_new_stores_default_args() {
 async fn test_create_session_uses_default_args() {
     let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
     let args = vec!["--model".to_string(), "opus".to_string()];
-    let mut app = TuiApp::new(cmd_tx, false, args.clone());
+    let mut app = TuiApp::new(cmd_tx, NotificationConfig::default(), args.clone());
     app.set_size(24, 80);
 
     let handle = tokio::spawn(async move {
@@ -2659,7 +2665,7 @@ async fn test_create_session_uses_default_args() {
 async fn test_adopt_worktree_uses_default_args() {
     let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
     let args = vec!["--dangerously-skip-permissions".to_string()];
-    let mut app = TuiApp::new(cmd_tx, false, args.clone());
+    let mut app = TuiApp::new(cmd_tx, NotificationConfig::default(), args.clone());
     app.set_size(24, 80);
 
     let handle = tokio::spawn(async move {

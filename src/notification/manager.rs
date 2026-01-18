@@ -80,8 +80,9 @@ impl NotificationManager {
             warn!("Failed to ring terminal bell: {e}");
         }
 
-        // Webhook notification
-        if let Some(ref webhook) = self.webhook
+        // Webhook notification for attention events
+        if event.requires_attention()
+            && let Some(ref webhook) = self.webhook
             && let Err(e) = webhook.send(&event, &session_name).await
         {
             warn!("Webhook notification failed: {e}");
