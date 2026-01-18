@@ -9,7 +9,7 @@ use ratatui::{
 
 use crate::tui::popup::{
     ActionSelectPopup, ConfirmPermissionsPopup, ConfirmQuitPopup, ErrorPopup, IssueItem,
-    PopupSizing, SessionItem, SessionTerminatedPopup, WorkspacePopup, centered_rect,
+    IssueLoadingPopup, PopupSizing, SessionItem, SessionTerminatedPopup, WorkspacePopup,
 };
 use crate::tui::status_bar::StatusBar;
 use crate::tui::tabs::{StatusIndicator, TabBar, TabItem};
@@ -100,7 +100,9 @@ impl TuiApp {
                 issue_number,
                 ref phase,
             } => {
-                self.render_issue_loading(frame, area, issue_number, phase.message());
+                let popup = IssueLoadingPopup::new(issue_number, phase.message());
+                let popup_area = popup.compute_area(area);
+                frame.render_stateful_widget(popup, popup_area, &mut self.issue_loading_throbber);
             }
             AppState::ActionSelectPopup {
                 issue_number,
@@ -177,56 +179,5 @@ impl TuiApp {
         let popup = SessionTerminatedPopup::new(session_name, exit_code);
         let popup_area = popup.compute_area(area);
         frame.render_widget(popup, popup_area);
-    }
-
-    fn render_issue_loading(
-        &mut self,
-        frame: &mut Frame,
-        area: ratatui::layout::Rect,
-        issue_number: u32,
-        message: &str,
-    ) {
-        use ratatui::{
-            layout::Alignment,
-            style::{Color, Style},
-            widgets::{Clear, Paragraph, StatefulWidget},
-        };
-        use throbber_widgets_tui::{Throbber, WhichUse};
-
-        use crate::tui::theme::{self, BlockVariant};
-
-        let popup_area = centered_rect(50, 7, area);
-        let title = format!(" Issue #{issue_number} ");
-        let block = theme::block(&title, BlockVariant::Focused);
-        let inner = block.inner(popup_area);
-        frame.render_widget(Clear, popup_area);
-        frame.render_widget(block, popup_area);
-
-        let chunks = ratatui::layout::Layout::vertical([
-            ratatui::layout::Constraint::Length(1),
-            ratatui::layout::Constraint::Length(1),
-            ratatui::layout::Constraint::Length(1),
-            ratatui::layout::Constraint::Length(1),
-        ])
-        .split(inner);
-
-        let throbber = Throbber::default()
-            .label(message)
-            .style(Style::default().fg(Color::Cyan))
-            .throbber_style(Style::default().fg(Color::Yellow))
-            .use_type(WhichUse::Spin);
-        StatefulWidget::render(
-            throbber,
-            chunks[1],
-            frame.buffer_mut(),
-            &mut self.issue_loading_throbber,
-        );
-
-        frame.render_widget(
-            Paragraph::new("[Esc: cancel]")
-                .style(Style::default().fg(Color::DarkGray))
-                .alignment(Alignment::Center),
-            chunks[3],
-        );
     }
 }

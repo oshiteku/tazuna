@@ -5,6 +5,7 @@
 mod action_select;
 mod confirm;
 mod error;
+mod issue_loading;
 mod items;
 mod session_list;
 mod state;
@@ -83,6 +84,7 @@ pub fn centered_rect_with_hint(hint: SizeHint, r: Rect) -> Rect {
 pub use action_select::ActionSelectPopup;
 pub use confirm::{ConfirmPermissionsPopup, ConfirmQuitPopup};
 pub use error::{ErrorPopup, SessionTerminatedPopup};
+pub use issue_loading::IssueLoadingPopup;
 // SizeHint and PopupSizing are exported at module level (no need for re-export)
 pub use items::{IssueItem, SessionItem, WorktreeItem};
 pub use session_list::SessionListPopup;
