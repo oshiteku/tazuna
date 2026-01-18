@@ -363,8 +363,8 @@ mod tests {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
         let issues = vec![
-            IssueItem::new(1, "First issue", "bug"),
-            IssueItem::new(2, "Second issue", "enhancement"),
+            IssueItem::new(1, "First issue", "[bug]"),
+            IssueItem::new(2, "Second issue", "[enhancement]"),
         ];
         let popup =
             WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);
