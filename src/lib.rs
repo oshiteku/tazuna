@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod github;
 pub mod hooks;
+pub mod logging;
 pub mod notification;
 pub mod session;
 pub mod tui;

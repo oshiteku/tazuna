@@ -406,6 +406,16 @@ impl TuiApp {
     }
 
     fn handle_terminated(&mut self, id: SessionId, exit_code: Option<i32>) {
+        // Save session log before updating status
+        if let Some(parser) = self.terminal_buffers.get(&id) {
+            let content = parser.screen().contents();
+            if let Err(e) =
+                crate::logging::save_session_log(&self.log_directory, &id.to_string(), &content)
+            {
+                tracing::warn!("Failed to save session log: {e}");
+            }
+        }
+
         if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
             session.status = SessionStatus::Terminated { exit_code };
         }
