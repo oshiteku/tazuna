@@ -38,60 +38,8 @@ impl WebhookTarget {
 
 /// Format timestamp as ISO8601 string
 fn format_timestamp_iso8601(timestamp: std::time::SystemTime) -> String {
-    timestamp.duration_since(std::time::UNIX_EPOCH).map_or_else(
-        |_| "1970-01-01T00:00:00Z".to_string(),
-        |d| {
-            let secs = d.as_secs();
-            let (days, rem) = (secs / 86400, secs % 86400);
-            let (hours, rem) = (rem / 3600, rem % 3600);
-            let (mins, secs) = (rem / 60, rem % 60);
-
-            // Days since 1970-01-01
-            let mut year = 1970i32;
-            #[allow(clippy::cast_possible_truncation)]
-            let mut remaining_days = days as i32; // Safe: year 2^31 days ≈ 5.8M years
-
-            loop {
-                let year_days = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
-                    366
-                } else {
-                    365
-                };
-                if remaining_days < year_days {
-                    break;
-                }
-                remaining_days -= year_days;
-                year += 1;
-            }
-
-            let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-            let month_days = [
-                31,
-                if is_leap { 29 } else { 28 },
-                31,
-                30,
-                31,
-                30,
-                31,
-                31,
-                30,
-                31,
-                30,
-                31,
-            ];
-            let mut month = 1u32;
-            for &md in &month_days {
-                if remaining_days < md {
-                    break;
-                }
-                remaining_days -= md;
-                month += 1;
-            }
-            let day = remaining_days + 1;
-
-            format!("{year:04}-{month:02}-{day:02}T{hours:02}:{mins:02}:{secs:02}Z")
-        },
-    )
+    use chrono::{DateTime, SecondsFormat, Utc};
+    DateTime::<Utc>::from(timestamp).to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 // ─────────────────────────────────────────────────────────────
