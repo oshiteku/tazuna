@@ -25,7 +25,7 @@ pub fn init_file_logging(log_dir: &Path) -> io::Result<WorkerGuard> {
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
     tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
+        .with_max_level(tracing::Level::INFO)
         .with_writer(non_blocking)
         .with_ansi(false)
         .init();
