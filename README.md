@@ -1,5 +1,7 @@
 # tazuna
 
+[![Crates.io Version](https://img.shields.io/crates/v/tazuna)](https://crates.io/crates/tazuna)
+
 TUI tool for managing multiple Claude Code sessions in parallel.
 
 ## Features
@@ -12,7 +14,7 @@ TUI tool for managing multiple Claude Code sessions in parallel.
 ## Installation
 
 ```bash
-cargo install --path .
+cargo install tazuna
 ```
 
 ## Plugin Setup
