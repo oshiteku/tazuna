@@ -149,7 +149,6 @@ async fn run_tui() -> Result<()> {
         cmd_tx.clone(),
         config.notification.clone(),
         config.claude.default_args.clone(),
-        config.log_directory(),
     );
     app.set_size(size.height.saturating_sub(2), size.width); // Account for tab bar and status bar
 

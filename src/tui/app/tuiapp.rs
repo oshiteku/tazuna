@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Stdout;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ratatui::{Terminal, backend::CrosstermBackend};
@@ -71,8 +70,6 @@ pub struct TuiApp {
     pub(super) last_throbber_tick: std::time::Instant,
     /// Notification manager for webhook/bell notifications
     pub(super) notification_manager: Arc<Mutex<NotificationManager>>,
-    /// Log directory for session logs
-    pub(super) log_directory: PathBuf,
 }
 
 impl TuiApp {
@@ -82,7 +79,6 @@ impl TuiApp {
         cmd_tx: mpsc::Sender<SessionCommand>,
         notification_config: NotificationConfig,
         default_args: Vec<String>,
-        log_directory: PathBuf,
     ) -> Self {
         let notification_manager =
             Arc::new(Mutex::new(NotificationManager::new(notification_config)));
@@ -110,7 +106,6 @@ impl TuiApp {
             today_cost: None,
             last_throbber_tick: std::time::Instant::now(),
             notification_manager,
-            log_directory,
         }
     }
 
