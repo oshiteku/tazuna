@@ -1,12 +1,12 @@
 ---
-source: src/tui/popup.rs
+source: src/tui/popup/error.rs
 expression: "render_to_snapshot(popup, 40, 8)"
 ---
-[R]┌[R] [R]E[R]r[R]r[R]o[R]r[R] [R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]┐
-[R]│ [W]C[W]o[W]n[W]n[W]e[W]c[W]t[W]i[W]o[W]n[W] [W]f[W]a[W]i[W]l[W]e[W]d                    [R]│
+[R]╭[R] [R]E[R]r[R]r[R]o[R]r[R] [R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]╮
+[R]│                                      [R]│
+[R]│[W] [W] [W] [W] [W] [W] [W] [W] [W] [W] [W] [W]C[W]o[W]n[W]n[W]e[W]c[W]t[W]i[W]o[W]n[W] [W]f[W]a[W]i[W]l[W]e[W]d[W] [W] [W] [W] [W] [W] [W] [W] [W] [W] [R]│
+[R]│                                      [R]│
+[R]│[Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy][[Gy]E[Gy]n[Gy]t[Gy]e[Gy]r[Gy]/[Gy]E[Gy]s[Gy]c[Gy]][Gy] [Gy]O[Gy]K[Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [Gy] [R]│
 [R]│                                      [R]│
 [R]│                                      [R]│
-[R]│                                      [R]│
-[R]│                                      [R]│
-[R]│ [Gy][[Gy]E[Gy]n[Gy]t[Gy]e[Gy]r[Gy]/[Gy]E[Gy]s[Gy]c[Gy]][Gy] [Gy]O[Gy]K                       [R]│
-[R]└[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]┘
+[R]╰[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]─[R]╯

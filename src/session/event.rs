@@ -90,4 +90,9 @@ pub enum SessionEvent {
         /// Generated action choices (or error message)
         result: Result<Vec<crate::github::ActionChoice>, String>,
     },
+    /// Today's usage cost fetched from ccusage
+    CostFetched {
+        /// Cost in USD (None if unavailable)
+        cost: Option<f64>,
+    },
 }

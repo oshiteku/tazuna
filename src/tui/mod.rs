@@ -3,10 +3,12 @@
 //! Provides ratatui-based UI components for multi-session management.
 
 pub mod app;
+pub mod components;
 pub mod popup;
 pub mod status_bar;
 pub mod tabs;
 pub mod terminal;
+pub mod theme;
 
 #[cfg(test)]
 pub mod test_utils;

@@ -3,13 +3,15 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, StatefulWidget, Widget},
+    widgets::{Clear, List, ListItem, StatefulWidget, Widget},
 };
 
 use super::state::ActionSelectPopupState;
+use super::{PopupSizing, SizeHint};
 use crate::github::{ActionChoice, ActionType};
+use crate::tui::theme::{self, BlockVariant};
 
 /// Action selection popup widget
 ///
@@ -49,6 +51,18 @@ impl<'a> ActionSelectPopup<'a> {
         } else {
             format!("{}...", &s[..max_len.saturating_sub(3)])
         }
+    }
+}
+
+impl PopupSizing for ActionSelectPopup<'_> {
+    #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 20
+    fn size_hint(&self) -> SizeHint {
+        // Dynamic: min_height based on choices count
+        // border(2) + choices + padding(1)
+        let min_height = (self.choices.len() + 4).min(20) as u16;
+        SizeHint::percent(80, 80)
+            .with_min_width(60)
+            .with_min_height(min_height)
     }
 }
 
@@ -100,18 +114,9 @@ impl StatefulWidget for ActionSelectPopup<'_> {
         );
 
         let list = List::new(items)
-            .block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan)),
-            )
-            .highlight_style(
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .highlight_symbol("> ");
+            .block(theme::block(&title, BlockVariant::Focused))
+            .highlight_style(theme::highlight_style(true))
+            .highlight_symbol(theme::HIGHLIGHT_SYMBOL);
 
         StatefulWidget::render(list, area, buf, &mut state.list_state);
     }

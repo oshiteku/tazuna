@@ -3,14 +3,14 @@
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, StatefulWidget, Widget},
+    widgets::{Clear, StatefulWidget, Widget},
 };
 use throbber_widgets_tui::{Throbber, WhichUse};
 
 use super::items::{IssueItem, SessionItem, WorktreeItem};
 use super::state::{PopupSection, WorkspacePopupState};
+use super::{PopupSizing, SizeHint};
+use crate::tui::components::{SelectableList, TextInput};
 
 /// Combined workspace popup widget (sessions + worktrees + issues + branch input)
 pub struct WorkspacePopup<'a> {
@@ -48,198 +48,20 @@ impl<'a> WorkspacePopup<'a> {
             section,
         }
     }
+}
 
-    fn render_input_section(&self, area: Rect, buf: &mut Buffer) {
-        let is_focused = matches!(self.section, PopupSection::BranchInput);
-        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
-
-        let block = Block::default()
-            .title("New Branch (Enter: create)")
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(border_color));
-
-        let inner = block.inner(area);
-        block.render(area, buf);
-
-        if inner.height > 0 && inner.width > 2 {
-            // Render input text
-            let input_style = if is_focused {
-                Style::default().fg(Color::White)
-            } else {
-                Style::default().fg(Color::Gray)
-            };
-            let line = Line::from(Span::styled(self.input, input_style));
-            buf.set_line(inner.x + 1, inner.y, &line, inner.width.saturating_sub(2));
-
-            // Render cursor if focused
-            if is_focused && inner.width > 1 {
-                #[allow(clippy::cast_possible_truncation)]
-                let cursor_offset = self.cursor as u16;
-                let cursor_x = inner.x + 1 + cursor_offset;
-                if cursor_x < inner.x + inner.width.saturating_sub(1) {
-                    buf[(cursor_x, inner.y)]
-                        .set_style(Style::default().bg(Color::White).fg(Color::Black));
-                }
-            }
-        }
-    }
-
-    fn render_sessions_section(
-        &self,
-        area: Rect,
-        buf: &mut Buffer,
-        state: &mut ratatui::widgets::ListState,
-    ) {
-        let is_focused = matches!(self.section, PopupSection::Sessions);
-        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
-
-        let items: Vec<ListItem> = self
-            .sessions
-            .iter()
-            .map(|session| {
-                let indicator = Span::styled(
-                    format!("{} ", session.status.symbol()),
-                    Style::default().fg(session.status.color()),
-                );
-                let name = Span::raw(&session.name);
-                let mut spans = vec![indicator, name];
-                if let Some(branch) = &session.branch {
-                    spans.push(Span::styled(
-                        format!(" ({branch})"),
-                        Style::default().fg(Color::Gray),
-                    ));
-                }
-                // Pending indicator for sessions awaiting user attention
-                if session.is_pending {
-                    spans.push(Span::styled(" [!]", Style::default().fg(Color::Red)));
-                }
-                ListItem::new(Line::from(spans))
-            })
-            .collect();
-
-        let list = List::new(items)
-            .block(
-                Block::default()
-                    .title("Sessions (Enter: switch, d: close)")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(border_color)),
-            )
-            .highlight_style(if is_focused {
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            })
-            .highlight_symbol(if is_focused { "> " } else { "  " });
-
-        StatefulWidget::render(list, area, buf, state);
-    }
-
-    fn render_worktrees_section(
-        &self,
-        area: Rect,
-        buf: &mut Buffer,
-        state: &mut ratatui::widgets::ListState,
-    ) {
-        let is_focused = matches!(self.section, PopupSection::Worktrees);
-        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
-
-        let items: Vec<ListItem> = self
-            .worktrees
-            .iter()
-            .map(|wt| {
-                // Status-based indicator color
-                let indicator_color = wt.status_color();
-                let indicator = Span::styled("◆ ", Style::default().fg(indicator_color));
-
-                let display_name = Span::styled(
-                    &wt.display_name[..8.min(wt.display_name.len())],
-                    Style::default().fg(Color::Yellow),
-                );
-                let branch = Span::styled(
-                    format!(" ({})", wt.branch),
-                    Style::default().fg(Color::Gray),
-                );
-
-                // Add status indicator: [*↑3↓2] or [⊘] or [?]
-                let mut spans = vec![indicator, display_name, branch];
-                if let Some(status_str) = wt.status_display() {
-                    spans.push(Span::styled(
-                        format!(" [{status_str}]"),
-                        Style::default().fg(indicator_color),
-                    ));
-                }
-
-                ListItem::new(Line::from(spans))
-            })
-            .collect();
-
-        let list = List::new(items)
-            .block(
-                Block::default()
-                    .title("Worktrees (Enter: adopt, d: delete, p: pull)")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(border_color)),
-            )
-            .highlight_style(if is_focused {
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            })
-            .highlight_symbol(if is_focused { "> " } else { "  " });
-
-        StatefulWidget::render(list, area, buf, state);
-    }
-
-    fn render_issues_section(
-        &self,
-        area: Rect,
-        buf: &mut Buffer,
-        state: &mut ratatui::widgets::ListState,
-    ) {
-        let is_focused = matches!(self.section, PopupSection::Issues);
-        let border_color = if is_focused { Color::Cyan } else { Color::Gray };
-
-        let items: Vec<ListItem> = self
-            .issues
-            .iter()
-            .map(|issue| {
-                let number = Span::styled(
-                    format!("#{} ", issue.number),
-                    Style::default().fg(Color::Yellow),
-                );
-                let title = Span::raw(&issue.title);
-                let mut spans = vec![number, title];
-                if !issue.labels.is_empty() {
-                    spans.push(Span::styled(
-                        format!(" [{}]", issue.labels),
-                        Style::default().fg(Color::Magenta),
-                    ));
-                }
-                ListItem::new(Line::from(spans))
-            })
-            .collect();
-
-        let list = List::new(items)
-            .block(
-                Block::default()
-                    .title("Issues (Enter: start work)")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(border_color)),
-            )
-            .highlight_style(if is_focused {
-                Style::default()
-                    .bg(Color::DarkGray)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            })
-            .highlight_symbol(if is_focused { "> " } else { "  " });
-
-        StatefulWidget::render(list, area, buf, state);
+impl PopupSizing for WorkspacePopup<'_> {
+    #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 25
+    fn size_hint(&self) -> SizeHint {
+        // Dynamic: can adjust based on section item counts
+        // Input(3) + Sessions(min 3) + Worktrees(min 3) + Issues(min 3) + padding
+        let sessions_height = self.sessions.len().clamp(1, 5);
+        let worktrees_height = self.worktrees.len().clamp(1, 5);
+        let issues_height = self.issues.len().clamp(1, 5);
+        let min_height = (3 + sessions_height + worktrees_height + issues_height + 6) as u16;
+        SizeHint::percent(80, 80)
+            .with_min_width(50)
+            .with_min_height(min_height.min(25))
     }
 }
 
@@ -256,16 +78,16 @@ impl StatefulWidget for WorkspacePopup<'_> {
             vec![
                 Constraint::Length(3),      // Input
                 Constraint::Percentage(30), // Sessions
-                Constraint::Percentage(25), // Worktrees
-                Constraint::Min(4),         // Issues
+                Constraint::Percentage(30), // Worktrees
+                Constraint::Percentage(30), // Issues
                 Constraint::Length(1),      // Spinner
             ]
         } else {
             vec![
                 Constraint::Length(3),      // Input
                 Constraint::Percentage(30), // Sessions
-                Constraint::Percentage(25), // Worktrees
-                Constraint::Min(5),         // Issues
+                Constraint::Percentage(30), // Worktrees
+                Constraint::Percentage(30), // Issues
             ]
         };
 
@@ -274,17 +96,33 @@ impl StatefulWidget for WorkspacePopup<'_> {
             .constraints(constraints)
             .split(area);
 
-        self.render_input_section(chunks[0], buf);
-        self.render_sessions_section(chunks[1], buf, &mut state.session_list);
-        self.render_worktrees_section(chunks[2], buf, &mut state.worktree_list);
-        self.render_issues_section(chunks[3], buf, &mut state.issue_list);
+        // Render components using new abstractions
+        let input_widget = TextInput::new(self.input, self.cursor, "New Branch (Enter: create)")
+            .focused(self.section == PopupSection::BranchInput);
+        input_widget.render(chunks[0], buf);
+
+        let sessions_list =
+            SelectableList::new(self.sessions, "Sessions (Enter: switch, d: close)")
+                .focused(self.section == PopupSection::Sessions);
+        sessions_list.render(chunks[1], buf, &mut state.session_list);
+
+        let worktrees_list = SelectableList::new(
+            self.worktrees,
+            "Worktrees (Enter: adopt, d: delete, p: pull)",
+        )
+        .focused(self.section == PopupSection::Worktrees);
+        worktrees_list.render(chunks[2], buf, &mut state.worktree_list);
+
+        let issues_list = SelectableList::new(self.issues, "Issues (Enter: start work)")
+            .focused(self.section == PopupSection::Issues);
+        issues_list.render(chunks[3], buf, &mut state.issue_list);
 
         // Render spinner if loading
         if has_spinner {
             let throbber = Throbber::default()
                 .label(state.loading_message())
-                .style(Style::default().fg(Color::Cyan))
-                .throbber_style(Style::default().fg(Color::Yellow))
+                .style(ratatui::style::Style::default().fg(ratatui::style::Color::Cyan))
+                .throbber_style(ratatui::style::Style::default().fg(ratatui::style::Color::Yellow))
                 .use_type(WhichUse::Spin);
             StatefulWidget::render(throbber, chunks[4], buf, &mut state.throbber_state);
         }
@@ -540,8 +378,8 @@ mod tests {
         let sessions: Vec<SessionItem> = vec![];
         let worktrees: Vec<WorktreeItem> = vec![];
         let issues = vec![
-            IssueItem::new(1, "First issue", "bug"),
-            IssueItem::new(2, "Second issue", "enhancement"),
+            IssueItem::new(1, "First issue", "[bug]"),
+            IssueItem::new(2, "Second issue", "[enhancement]"),
         ];
         let popup =
             WorkspacePopup::new(&sessions, &worktrees, &issues, "", 0, PopupSection::Issues);

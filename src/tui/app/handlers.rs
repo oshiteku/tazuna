@@ -320,6 +320,10 @@ impl TuiApp {
             } => {
                 self.handle_issue_actions_fetched(issue_number, result);
             }
+            // Cost tracking
+            SessionEvent::CostFetched { cost } => {
+                self.today_cost = cost;
+            }
         }
     }
 

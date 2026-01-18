@@ -1,5 +1,5 @@
 ---
-source: src/tui/app.rs
+source: src/tui/app/tuiapp_tests.rs
 expression: output
 ---
 [R]×[R] [W+B]f[W+B]e[W+B]a[W+B]t[W+B]u[W+B]r[W+B]e[W+B]-[W+B]a[W+B]u[W+B]t[W+B]h[dG] [dG]|[dG]                                                                
@@ -10,13 +10,13 @@ expression: output
                                                                                 
                                                                                 
                                                                                 
-                                                                                
-                    [Y]┌[Y] [Y]S[Y]e[Y]s[Y]s[Y]i[Y]o[Y]n[Y] [Y]T[Y]e[Y]r[Y]m[Y]i[Y]n[Y]a[Y]t[Y]e[Y]d[Y] [Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┐                    
+                    [Y]╭[Y] [Y]S[Y]e[Y]s[Y]s[Y]i[Y]o[Y]n[Y] [Y]T[Y]e[Y]r[Y]m[Y]i[Y]n[Y]a[Y]t[Y]e[Y]d[Y] [Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╮                    
                     [Y]│                                      [Y]│                    
-                    [Y]│ [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]:[Gy] [W]f[W]e[W]a[W]t[W]u[W]r[W]e[W]-[W]a[W]u[W]t[W]h                [Y]│                    
-                    [Y]│ [Gy]E[Gy]x[Gy]i[Gy]t[Gy] [Gy]c[Gy]o[Gy]d[Gy]e[Gy]:[Gy] [Gy]0                         [Y]│                    
+                    [Y]│         [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]:[Gy] [W]f[W]e[W]a[W]t[W]u[W]r[W]e[W]-[W]a[W]u[W]t[W]h        [Y]│                    
+                    [Y]│             [Gy]E[Gy]x[Gy]i[Gy]t[Gy] [Gy]c[Gy]o[Gy]d[Gy]e[Gy]:[Gy] [Gy]0             [Y]│                    
                     [Y]│                                      [Y]│                    
-                    [Y]└[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]┘                    
+                    [Y]│[C] [C] [C] [C] [C] [C] [C][[C]C[C]][C] [C]C[C]l[C]o[C]s[C]e[C] [C]s[C]e[C]s[C]s[C]i[C]o[C]n[C] [C] [C][[C]K[C]][C] [C]K[C]e[C]e[C]p[C] [C] [C] [C] [C] [Y]│                    
+                    [Y]╰[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╯                    
                                                                                 
                                                                                 
                                                                                 
@@ -25,4 +25,4 @@ expression: output
                                                                                 
                                                                                 
                                                                                 
-[Gy] [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]s[Gy]:[Gy] [C]1[C]/[C]1[C]0[Gy] [Gy]|[Gy] [Gy]A[Gy]c[Gy]t[Gy]i[Gy]v[Gy]e[Gy]:[Gy] [G]f[G]e[G]a[G]t[G]u[G]r[G]e[G]-[G]a[G]u[G]t[G]h[Gy] [Gy]([Gy]f[Gy]e[Gy]a[Gy]t[Gy]u[Gy]r[Gy]e[Gy]/[Gy]a[Gy]u[Gy]t[Gy]h[Gy])
+[Gy] [Gy][[C]1[Gy]][Gy] [G]f[G]e[G]a[G]t[G]u[G]r[G]e[G]-[G]a[G]u[G]t[G]h[Gy] [Gy]([Gy]f[Gy]e[Gy]a[Gy]t[Gy]u[Gy]r[Gy]e[Gy]/[Gy]a[Gy]u[Gy]t[Gy]h[Gy])

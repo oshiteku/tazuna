@@ -6,7 +6,7 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier},
-    widgets::Widget,
+    widgets::{ListState, StatefulWidget, Widget},
 };
 
 /// Render widget to style-aware string for snapshot testing.
@@ -22,6 +22,39 @@ pub fn render_to_snapshot<W: Widget>(widget: W, width: u16, height: u16) -> Stri
     let mut buf = Buffer::empty(area);
     widget.render(area, &mut buf);
     buffer_to_snapshot(&buf)
+}
+
+/// Render stateful widget to style-aware string for snapshot testing.
+///
+/// Use for widgets implementing `StatefulWidget` trait (e.g., `List`, `SelectableList`).
+#[must_use]
+pub fn render_stateful_to_snapshot<W, S>(
+    widget: W,
+    state: &mut S,
+    width: u16,
+    height: u16,
+) -> String
+where
+    W: StatefulWidget<State = S>,
+{
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    widget.render(area, &mut buf, state);
+    buffer_to_snapshot(&buf)
+}
+
+/// Create a `ListState` with optional selection for testing.
+///
+/// # Examples
+/// ```ignore
+/// let state = mock_list_state(Some(0)); // First item selected
+/// let state = mock_list_state(None);    // No selection
+/// ```
+#[must_use]
+pub fn mock_list_state(selected: Option<usize>) -> ListState {
+    let mut state = ListState::default();
+    state.select(selected);
+    state
 }
 
 /// Convert buffer to plain text (symbols only, no style).
@@ -190,5 +223,32 @@ mod tests {
 
         let snapshot = buffer_to_snapshot(&buf);
         assert_eq!(snapshot, "[G]● \n");
+    }
+
+    #[test]
+    fn test_mock_list_state_with_selection() {
+        let state = mock_list_state(Some(2));
+        assert_eq!(state.selected(), Some(2));
+    }
+
+    #[test]
+    fn test_mock_list_state_no_selection() {
+        let state = mock_list_state(None);
+        assert_eq!(state.selected(), None);
+    }
+
+    #[test]
+    fn test_render_stateful_to_snapshot() {
+        use ratatui::widgets::{List, ListItem};
+
+        use crate::tui::theme::{self, BlockVariant};
+
+        let items = vec![ListItem::new("Item 1"), ListItem::new("Item 2")];
+        let list = List::new(items).block(theme::block("Test", BlockVariant::Focused));
+        let mut state = mock_list_state(Some(0));
+
+        let snapshot = render_stateful_to_snapshot(list, &mut state, 20, 5);
+        assert!(snapshot.contains("Item 1"));
+        assert!(snapshot.contains("Item 2"));
     }
 }

@@ -146,12 +146,33 @@ async fn run_tui() -> Result<()> {
 
     // Create TUI app
     let mut app = TuiApp::new(
-        cmd_tx,
-        config.session.max_sessions,
+        cmd_tx.clone(),
         config.notification.terminal_bell,
         config.claude.default_args.clone(),
     );
     app.set_size(size.height.saturating_sub(2), size.width); // Account for tab bar and status bar
+
+    // Fetch initial cost from ccusage
+    let _ = cmd_tx
+        .send(tazuna::session::SessionCommand::FetchCostAsync)
+        .await;
+
+    // Spawn periodic cost refresh (every 60s)
+    let cmd_tx_cost = cmd_tx.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.tick().await; // Skip first immediate tick
+        loop {
+            interval.tick().await;
+            if cmd_tx_cost
+                .send(tazuna::session::SessionCommand::FetchCostAsync)
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
 
     // Run TUI
     let result = app.run(event_rx, &mut terminal).await;

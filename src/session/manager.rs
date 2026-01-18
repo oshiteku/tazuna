@@ -182,7 +182,16 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
             SessionCommand::GenerateIssueActions { issue_number } => {
                 self.handle_generate_issue_actions(issue_number);
             }
+            SessionCommand::FetchCostAsync => self.handle_fetch_cost_async(),
         }
+    }
+
+    fn handle_fetch_cost_async(&self) {
+        let event_tx = self.event_tx.clone();
+        tokio::spawn(async move {
+            let cost = fetch_today_cost().await;
+            let _ = event_tx.send(SessionEvent::CostFetched { cost }).await;
+        });
     }
 
     fn handle_fetch_issues_async(&self) {
@@ -683,6 +692,40 @@ impl<P: PtyHandle + 'static, W: WorktreeManager + 'static, G: GitHubClient + 'st
     pub fn session_count(&self) -> usize {
         self.sessions.len()
     }
+}
+
+/// Fetch today's usage cost from ccusage CLI
+///
+/// Runs `bunx ccusage daily --since YYYYMMDD --json` and extracts totalCost.
+/// Returns None on any error (command not found, parse error, etc.).
+async fn fetch_today_cost() -> Option<f64> {
+    use chrono::Local;
+    use tokio::process::Command;
+
+    #[derive(serde::Deserialize)]
+    struct DailyResponse {
+        daily: Vec<DailyEntry>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct DailyEntry {
+        total_cost: f64,
+    }
+
+    let today = Local::now().format("%Y%m%d").to_string();
+    let output = Command::new("bunx")
+        .args(["ccusage", "daily", "--since", &today, "--json"])
+        .output()
+        .await
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let response: DailyResponse = serde_json::from_slice(&output.stdout).ok()?;
+    response.daily.first().map(|e| e.total_cost)
 }
 
 #[cfg(test)]

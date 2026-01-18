@@ -1,5 +1,5 @@
 ---
-source: src/tui/app.rs
+source: src/tui/app/tuiapp_tests.rs
 expression: output
 ---
 [G]●[G] [W+B]s[W+B]e[W+B]s[W+B]s[W+B]i[W+B]o[W+B]n[W+B]-[W+B]0[dG] [dG]|[dG] [G]●[G] [Gy]s[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]-[Gy]1[dG] [dG]|[dG] [G]●[G] [Gy]s[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]-[Gy]2[dG] [dG]|[dG]                                       
@@ -25,4 +25,4 @@ expression: output
                                                                                 
                                                                                 
                                                                                 
-[Gy] [Gy]S[Gy]e[Gy]s[Gy]s[Gy]i[Gy]o[Gy]n[Gy]s[Gy]:[Gy] [C]3[C]/[C]1[C]0[Gy] [Gy]|[Gy] [Gy]A[Gy]c[Gy]t[Gy]i[Gy]v[Gy]e[Gy]:[Gy] [G]s[G]e[G]s[G]s[G]i[G]o[G]n[G]-[G]0[Gy] [Gy]([Gy]f[Gy]e[Gy]a[Gy]t[Gy]u[Gy]r[Gy]e[Gy]/[Gy]0[Gy])
+[Gy] [Gy][[C]3[Gy]][Gy] [G]s[G]e[G]s[G]s[G]i[G]o[G]n[G]-[G]0[Gy] [Gy]([Gy]f[Gy]e[Gy]a[Gy]t[Gy]u[Gy]r[Gy]e[Gy]/[Gy]0[Gy])
