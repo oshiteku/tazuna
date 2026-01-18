@@ -2,13 +2,24 @@
 name = "tazuna"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 authors = ["oshiteku"]
 description = "TUI tool for managing multiple Claude Code sessions in parallel"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/oshiteku/tazuna"
 readme = "README.md"
-keywords = ["tui", "claude", "terminal", "pty", "session"]
+keywords = ["tui", "claude", "terminal", "pty"]
 categories = ["command-line-utilities", "development-tools"]
+exclude = [
+    ".github/",
+    ".claude/",
+    ".claude-plugin/",
+    "CLAUDE.md",
+    ".pre-commit-config.yaml",
+    "tarpaulin.toml",
+    "_typos.toml",
+    "plugins/",
+]
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
