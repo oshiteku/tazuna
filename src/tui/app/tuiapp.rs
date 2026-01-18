@@ -17,6 +17,9 @@ use crate::tui::popup::{
 use super::action::AppAction;
 use super::state::{AppState, SessionSnapshot};
 
+/// Throbber animation tick interval
+const THROBBER_TICK_MS: u64 = 80;
+
 /// TUI application
 #[allow(clippy::struct_excessive_bools)]
 pub struct TuiApp {
@@ -62,6 +65,8 @@ pub struct TuiApp {
     pub(super) issue_loading_throbber: throbber_widgets_tui::ThrobberState,
     /// Today's usage cost (from ccusage)
     pub(super) today_cost: Option<f64>,
+    /// Last throbber animation tick
+    pub(super) last_throbber_tick: std::time::Instant,
 }
 
 impl TuiApp {
@@ -94,6 +99,7 @@ impl TuiApp {
             action_select_state: ActionSelectPopupState::new(),
             issue_loading_throbber: throbber_widgets_tui::ThrobberState::default(),
             today_cost: None,
+            last_throbber_tick: std::time::Instant::now(),
         }
     }
 
@@ -398,12 +404,15 @@ impl TuiApp {
                 }
             }
 
-            // Animate throbbers when loading
-            if self.popup_state.loading != LoadingOperation::Idle {
-                self.popup_state.throbber_state.calc_next();
-            }
-            if matches!(self.state, AppState::IssueLoading { .. }) {
-                self.issue_loading_throbber.calc_next();
+            // Animate throbbers at library-recommended rate (250ms)
+            if self.last_throbber_tick.elapsed() >= Duration::from_millis(THROBBER_TICK_MS) {
+                if self.popup_state.loading != LoadingOperation::Idle {
+                    self.popup_state.throbber_state.calc_next();
+                }
+                if matches!(self.state, AppState::IssueLoading { .. }) {
+                    self.issue_loading_throbber.calc_next();
+                }
+                self.last_throbber_tick = std::time::Instant::now();
             }
 
             // Check quit
