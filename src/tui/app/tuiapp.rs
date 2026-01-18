@@ -238,6 +238,9 @@ impl TuiApp {
         if !self.worktrees.is_empty() {
             self.popup_state.worktree_list.select(Some(0));
         }
+        if !self.issues.is_empty() {
+            self.popup_state.issue_list.select(Some(0));
+        }
         self.popup_state.loading = LoadingOperation::Fetching;
         let _ = self
             .cmd_tx
