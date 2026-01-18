@@ -26,6 +26,7 @@ use ratatui::{
 
 use tazuna::tui::components::{ButtonRow, SelectableList, TextInput, button_presets};
 use tazuna::tui::popup::{IssueItem, SessionItem, WorktreeItem};
+use tazuna::tui::status_bar::StatusBar;
 use tazuna::tui::tabs::StatusIndicator;
 use tazuna::worktree::GitWorktreeStatus;
 
@@ -312,6 +313,60 @@ fn build_catalog() -> Vec<ComponentEntry> {
                         ])
                         .selected(0);
                         buttons.render(area, buf);
+                    }),
+                ),
+            ],
+        },
+        // StatusBar variants
+        ComponentEntry {
+            name: "StatusBar",
+            variants: vec![
+                (
+                    "minimal",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(3);
+                        status.render(area, buf);
+                    }),
+                ),
+                (
+                    "with session",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(2).active_session("feature-auth");
+                        status.render(area, buf);
+                    }),
+                ),
+                (
+                    "with branch",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(2)
+                            .active_session("my-session")
+                            .active_branch("main");
+                        status.render(area, buf);
+                    }),
+                ),
+                (
+                    "with notifications",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(1).notifications(5);
+                        status.render(area, buf);
+                    }),
+                ),
+                (
+                    "with cost",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(1).today_cost(7.50);
+                        status.render(area, buf);
+                    }),
+                ),
+                (
+                    "full",
+                    Box::new(|area, buf| {
+                        let status = StatusBar::new(5)
+                            .active_session("dev-session")
+                            .active_branch("feature/login")
+                            .notifications(3)
+                            .today_cost(12.34);
+                        status.render(area, buf);
                     }),
                 ),
             ],
