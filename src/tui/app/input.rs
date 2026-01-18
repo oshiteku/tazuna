@@ -8,13 +8,11 @@ use crossterm::event::{
 
 use crate::session::{SessionId, SessionStatus};
 use crate::tui::popup::PopupSection;
+use crate::tui::tabs::{StatusIndicator, TabItem, find_tab_at_column};
 
 use super::action::AppAction;
 use super::state::AppState;
 use super::tuiapp::TuiApp;
-
-/// Approximate tab width for mouse click detection
-pub(super) const TAB_WIDTH: u16 = 15;
 
 /// Check if key event is a cancel key (Esc or Ctrl+g)
 fn is_cancel_key(key: KeyEvent) -> bool {
@@ -346,9 +344,12 @@ impl TuiApp {
             MouseEventKind::Down(MouseButton::Left) => {
                 // Check if click is on tab bar (first row)
                 if mouse.row == 0 && self.state == AppState::Normal {
-                    // Calculate which tab was clicked (simplified)
-                    let idx = (mouse.column / TAB_WIDTH) as usize;
-                    if idx < self.sessions.len() {
+                    let tabs: Vec<TabItem> = self
+                        .sessions
+                        .iter()
+                        .map(|s| TabItem::new(&s.name, StatusIndicator::from(&s.status)))
+                        .collect();
+                    if let Some(idx) = find_tab_at_column(&tabs, mouse.column) {
                         return Some(AppAction::SwitchSession(idx));
                     }
                 }

@@ -7,6 +7,7 @@
 use super::*;
 use crate::session::SessionStatus;
 use crate::tui::popup::PopupSection;
+use crate::tui::tabs::{StatusIndicator, TabItem, tab_display_width};
 use crate::worktree::GitWorktreeStatus;
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -14,9 +15,6 @@ use crossterm::event::{
 use rstest::rstest;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
-
-/// Approximate tab width for mouse click detection (mirror of `input::TAB_WIDTH`)
-const TAB_WIDTH: u16 = 15;
 
 fn create_test_app() -> (TuiApp, mpsc::Receiver<SessionCommand>) {
     let (cmd_tx, cmd_rx) = mpsc::channel(16);
@@ -529,7 +527,7 @@ fn key_forward(#[case] code: KeyCode, #[case] expected: Option<AppAction>) {
 #[test]
 fn test_mouse_click_tab_bar() {
     let (mut app, _rx) = create_test_app();
-    // Create 3 sessions
+    // Create 3 sessions ("session-1", "session-2", "session-3")
     for _ in 0..3 {
         app.handle_session_event(SessionEvent::Created {
             id: SessionId::new_v4(),
@@ -537,6 +535,10 @@ fn test_mouse_click_tab_bar() {
             auto_input: Vec::new(),
         });
     }
+
+    // Each session-N tab has width = indicator(2) + title(9) + sep(3) = 14
+    let tab1_width = tab_display_width(&TabItem::new("session-1", StatusIndicator::Running));
+    assert_eq!(tab1_width, 14);
 
     // Click on first tab (row 0, column 0)
     let mouse = MouseEvent {
@@ -548,10 +550,10 @@ fn test_mouse_click_tab_bar() {
     let action = app.handle_mouse(mouse);
     assert_eq!(action, Some(AppAction::SwitchSession(0)));
 
-    // Click on second tab (row 0, column 15+)
+    // Click on second tab (row 0, column 14 = start of tab 2)
     let mouse = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: TAB_WIDTH,
+        column: tab1_width,
         row: 0,
         modifiers: KeyModifiers::NONE,
     };
@@ -568,15 +570,114 @@ fn test_mouse_click_tab_bar_out_of_bounds() {
         auto_input: Vec::new(),
     });
 
+    // "session-1" width = 14; click beyond should return None
+    let tab_width = tab_display_width(&TabItem::new("session-1", StatusIndicator::Running));
+
     // Click beyond existing tabs
     let mouse = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: TAB_WIDTH * 5,
+        column: tab_width * 5,
         row: 0,
         modifiers: KeyModifiers::NONE,
     };
     let action = app.handle_mouse(mouse);
     assert_eq!(action, None);
+}
+
+#[test]
+fn test_mouse_click_tab_bar_variable_width() {
+    let (mut app, _rx) = create_test_app();
+
+    // Create sessions with different name widths
+    let id1 = SessionId::new_v4();
+    let id2 = SessionId::new_v4();
+    let id3 = SessionId::new_v4();
+
+    // Create sessions and rename them
+    app.handle_session_event(SessionEvent::Created {
+        id: id1,
+        branch: None,
+        auto_input: Vec::new(),
+    });
+    app.handle_session_event(SessionEvent::TitleChanged {
+        id: id1,
+        title: "a".to_string(), // width = 2+1+3 = 6
+    });
+
+    app.handle_session_event(SessionEvent::Created {
+        id: id2,
+        branch: None,
+        auto_input: Vec::new(),
+    });
+    app.handle_session_event(SessionEvent::TitleChanged {
+        id: id2,
+        title: "日本語".to_string(), // width = 2+6+3 = 11 (CJK: 3 chars × 2 cells)
+    });
+
+    app.handle_session_event(SessionEvent::Created {
+        id: id3,
+        branch: None,
+        auto_input: Vec::new(),
+    });
+    app.handle_session_event(SessionEvent::TitleChanged {
+        id: id3,
+        title: "test".to_string(), // width = 2+4+3 = 9
+    });
+
+    // Verify widths
+    let tab1_width = tab_display_width(&TabItem::new("a", StatusIndicator::Running));
+    let tab2_width = tab_display_width(&TabItem::new("日本語", StatusIndicator::Running));
+    let tab3_width = tab_display_width(&TabItem::new("test", StatusIndicator::Running));
+    assert_eq!(tab1_width, 6);
+    assert_eq!(tab2_width, 11);
+    assert_eq!(tab3_width, 9);
+
+    // Tab boundaries: tab1=[0,5], tab2=[6,16], tab3=[17,25]
+
+    // Click last column of tab1
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.handle_mouse(mouse), Some(AppAction::SwitchSession(0)));
+
+    // Click first column of tab2
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 6,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.handle_mouse(mouse), Some(AppAction::SwitchSession(1)));
+
+    // Click last column of tab2
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 16,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.handle_mouse(mouse), Some(AppAction::SwitchSession(1)));
+
+    // Click first column of tab3
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 17,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.handle_mouse(mouse), Some(AppAction::SwitchSession(2)));
+
+    // Click beyond all tabs
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 26,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.handle_mouse(mouse), None);
 }
 
 #[test]
