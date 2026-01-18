@@ -3,8 +3,8 @@ source: src/tui/popup/confirm.rs
 expression: "render_to_snapshot(popup, 40, 6)"
 ---
 [Y]╭[Y]Q[Y]u[Y]i[Y]t[Y] [Y]t[Y]a[Y]z[Y]u[Y]n[Y]a[Y]?[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╮
-[Y]│ All sessions will be terminated.     [Y]│
 [Y]│                                      [Y]│
-[Y]│  [R+B][[R+B]Y[R+B]][R+B]e[R+B]s   [Gy][[Gy]N[Gy]][Gy]o                        [Y]│
+[Y]│   All sessions will be terminated.   [Y]│
 [Y]│                                      [Y]│
+[Y]│             [R+B][[R+B]Y[R+B]][R+B]e[R+B]s   [Gy][[Gy]N[Gy]][Gy]o             [Y]│
 [Y]╰[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]─[Y]╯

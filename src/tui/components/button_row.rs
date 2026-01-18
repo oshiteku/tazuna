@@ -40,12 +40,13 @@ impl<'a> Button<'a> {
 /// let buttons = ButtonRow::new(&[
 ///     Button::new("[Y]es", Color::Red),
 ///     Button::new("[N]o", Color::Green),
-/// ]).selected(0);  // Yes selected
+/// ]).selected(0).centered();  // Yes selected, centered
 /// frame.render_widget(buttons, area);
 /// ```
 pub struct ButtonRow<'a> {
     buttons: &'a [Button<'a>],
     selected: usize,
+    centered: bool,
 }
 
 impl<'a> ButtonRow<'a> {
@@ -58,6 +59,7 @@ impl<'a> ButtonRow<'a> {
         Self {
             buttons,
             selected: 0,
+            centered: false,
         }
     }
 
@@ -65,6 +67,13 @@ impl<'a> ButtonRow<'a> {
     #[must_use]
     pub const fn selected(mut self, index: usize) -> Self {
         self.selected = index;
+        self
+    }
+
+    /// Center the buttons within the area.
+    #[must_use]
+    pub const fn centered(mut self) -> Self {
+        self.centered = true;
         self
     }
 }
@@ -75,9 +84,14 @@ impl Widget for ButtonRow<'_> {
             return;
         }
 
-        let mut spans = vec![Span::raw("  ")]; // Leading padding
+        // Build spans
+        let mut spans = Vec::new();
+        let spacing = "   ";
 
         for (i, button) in self.buttons.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(spacing));
+            }
             let style = if i == self.selected {
                 Style::default()
                     .fg(button.selected_color)
@@ -85,13 +99,24 @@ impl Widget for ButtonRow<'_> {
             } else {
                 Style::default().fg(Color::Gray)
             };
-
             spans.push(Span::styled(button.label, style));
-            spans.push(Span::raw("   ")); // Spacing between buttons
         }
 
+        // Calculate total content width
+        let content_width: usize = self.buttons.iter().map(|b| b.label.len()).sum::<usize>()
+            + spacing.len() * self.buttons.len().saturating_sub(1);
+
+        // Calculate x offset for centering
+        #[allow(clippy::cast_possible_truncation)]
+        let x = if self.centered {
+            let offset = (area.width as usize).saturating_sub(content_width) / 2;
+            area.x + offset as u16
+        } else {
+            area.x + 2 // Original left padding
+        };
+
         let line = Line::from(spans);
-        buf.set_line(area.x, area.y, &line, area.width);
+        buf.set_line(x, area.y, &line, area.width);
     }
 }
 

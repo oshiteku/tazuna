@@ -2,10 +2,10 @@
 
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Widget},
+    widgets::{Clear, Paragraph, Widget},
 };
 
 use super::{PopupSizing, SizeHint};
@@ -50,10 +50,10 @@ impl Default for ConfirmQuitPopup {
 
 impl PopupSizing for ConfirmQuitPopup {
     fn size_hint(&self) -> SizeHint {
-        // Static: fixed content (message + buttons)
+        // Layout: border(2) + padding(1) + message(1) + padding(1) + buttons(1) = 6
         SizeHint::percent(0, 0)
-            .with_min_width(35)
-            .with_min_height(5)
+            .with_min_width(40)
+            .with_min_height(6)
     }
 }
 
@@ -62,22 +62,29 @@ impl Widget for ConfirmQuitPopup {
         Clear.render(area, buf);
 
         let block = theme::block("Quit tazuna?", BlockVariant::Warning);
-
         let inner = block.inner(area);
         block.render(area, buf);
 
-        // Message
-        let msg = Line::from("All sessions will be terminated.");
-        buf.set_line(inner.x + 1, inner.y, &msg, inner.width.saturating_sub(2));
+        // Layout: padding(1) | message(1) | padding(1) | buttons(1)
+        let chunks = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
 
-        // Options using ButtonRow
-        if inner.height > 2 {
-            let selected = usize::from(!self.selected_yes);
-            let buttons =
-                ButtonRow::new(&[button_presets::YES, button_presets::NO]).selected(selected);
-            let button_area = Rect::new(inner.x, inner.y + 2, inner.width, 1);
-            buttons.render(button_area, buf);
-        }
+        // Message (centered)
+        Paragraph::new("All sessions will be terminated.")
+            .alignment(Alignment::Center)
+            .render(chunks[1], buf);
+
+        // Buttons (centered)
+        let selected = usize::from(!self.selected_yes);
+        ButtonRow::new(&[button_presets::YES, button_presets::NO])
+            .selected(selected)
+            .centered()
+            .render(chunks[3], buf);
     }
 }
 
@@ -118,7 +125,7 @@ impl<'a> ConfirmPermissionsPopup<'a> {
 
 impl PopupSizing for ConfirmPermissionsPopup<'_> {
     fn size_hint(&self) -> SizeHint {
-        // Static: fixed content (warning message, branch, details, buttons)
+        // Layout: border(2) + padding(1) + content(5) + padding(1) + buttons(1) = 10
         SizeHint::percent(0, 0)
             .with_min_width(50)
             .with_min_height(10)
@@ -130,73 +137,48 @@ impl Widget for ConfirmPermissionsPopup<'_> {
         Clear.render(area, buf);
 
         let block = theme::block(" ⚠ Dangerous Permissions Mode ", BlockVariant::Warning);
-
         let inner = block.inner(area);
         block.render(area, buf);
 
-        if inner.height > 0 && inner.width > 2 {
-            // Warning message
-            let warning1 = Line::from(Span::styled(
+        // Layout: padding(1) | content(5) | padding(1) | buttons(1)
+        let chunks = Layout::vertical([
+            Constraint::Length(1), // padding
+            Constraint::Length(5), // content
+            Constraint::Length(1), // padding
+            Constraint::Length(1), // buttons
+        ])
+        .split(inner);
+
+        // Content (centered lines)
+        let content_text = vec![
+            Line::from(Span::styled(
                 "This will start Claude Code with:",
                 Style::default().fg(Color::White),
-            ));
-            buf.set_line(
-                inner.x + 1,
-                inner.y,
-                &warning1,
-                inner.width.saturating_sub(2),
-            );
-
-            let flag = Line::from(Span::styled(
+            )),
+            Line::from(Span::styled(
                 "--dangerously-skip-permissions",
                 Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-            ));
-            buf.set_line(
-                inner.x + 1,
-                inner.y + 1,
-                &flag,
-                inner.width.saturating_sub(2),
-            );
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("Branch: ", Style::default().fg(Color::Gray)),
+                Span::styled(self.branch, Style::default().fg(Color::Yellow)),
+            ]),
+            Line::from(Span::styled(
+                "Claude can run any command without asking.",
+                Style::default().fg(Color::Gray),
+            )),
+        ];
+        Paragraph::new(content_text)
+            .alignment(Alignment::Center)
+            .render(chunks[1], buf);
 
-            // Branch info
-            if inner.height > 3 {
-                let branch_line = Line::from(vec![
-                    Span::styled("Branch: ", Style::default().fg(Color::Gray)),
-                    Span::styled(self.branch, Style::default().fg(Color::Yellow)),
-                ]);
-                buf.set_line(
-                    inner.x + 1,
-                    inner.y + 3,
-                    &branch_line,
-                    inner.width.saturating_sub(2),
-                );
-            }
-
-            // Warning details
-            if inner.height > 5 {
-                let detail = Line::from(Span::styled(
-                    "Claude can run any command without asking.",
-                    Style::default().fg(Color::Gray),
-                ));
-                buf.set_line(
-                    inner.x + 1,
-                    inner.y + 5,
-                    &detail,
-                    inner.width.saturating_sub(2),
-                );
-            }
-
-            // Options using ButtonRow
-            if inner.height > 7 {
-                let selected = usize::from(!self.selected_yes);
-                let buttons =
-                    ButtonRow::new(&[button_presets::YES_UNDERSTAND, button_presets::NO_CANCEL])
-                        .selected(selected);
-                let options_y = inner.y + inner.height.saturating_sub(2);
-                let button_area = Rect::new(inner.x, options_y, inner.width, 1);
-                buttons.render(button_area, buf);
-            }
-        }
+        // Buttons (centered)
+        let selected = usize::from(!self.selected_yes);
+        ButtonRow::new(&[button_presets::YES_UNDERSTAND, button_presets::NO_CANCEL])
+            .selected(selected)
+            .centered()
+            .render(chunks[3], buf);
     }
 }
 

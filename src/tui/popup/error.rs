@@ -2,10 +2,10 @@
 
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Clear, Widget},
+    widgets::{Clear, Paragraph, Widget},
 };
 
 use super::{PopupSizing, SizeHint};
@@ -28,10 +28,9 @@ impl<'a> ErrorPopup<'a> {
 impl PopupSizing for ErrorPopup<'_> {
     #[allow(clippy::cast_possible_truncation)] // Safe: clamped to max 20
     fn size_hint(&self) -> SizeHint {
-        // Dynamic: min_height based on message line count
+        // Layout: border(2) + padding(1) + message(N) + padding(1) + hint(1) = N + 5
         let line_count = self.message.lines().count().max(1);
-        // border(2) + message lines + hint(1) + padding(1)
-        let min_height = (line_count + 4).min(20) as u16;
+        let min_height = (line_count + 5).min(20) as u16;
         SizeHint::percent(0, 0)
             .with_min_width(35)
             .with_min_height(min_height)
@@ -39,60 +38,37 @@ impl PopupSizing for ErrorPopup<'_> {
 }
 
 impl Widget for ErrorPopup<'_> {
+    #[allow(clippy::cast_possible_truncation)]
     fn render(self, area: Rect, buf: &mut Buffer) {
         Clear.render(area, buf);
 
         let block = theme::block(" Error ", BlockVariant::Error);
-
         let inner = block.inner(area);
         block.render(area, buf);
 
-        if inner.height > 0 && inner.width > 2 {
-            // Wrap message to fit within popup
-            let max_width = inner.width.saturating_sub(2) as usize;
-            let max_lines = inner.height.saturating_sub(2) as usize;
+        // Calculate message line count for layout
+        let line_count = self.message.lines().count().max(1) as u16;
 
-            // Simple character-based line wrapping
-            let mut lines: Vec<String> = Vec::new();
-            let mut current_line = String::new();
-            let mut char_count = 0;
+        // Layout: padding(1) | message(N) | padding(1) | hint(1)
+        let chunks = Layout::vertical([
+            Constraint::Length(1),          // padding
+            Constraint::Length(line_count), // message
+            Constraint::Length(1),          // padding
+            Constraint::Length(1),          // hint
+        ])
+        .split(inner);
 
-            for ch in self.message.chars() {
-                if char_count >= max_width {
-                    lines.push(current_line);
-                    current_line = String::new();
-                    char_count = 0;
-                    if lines.len() >= max_lines {
-                        break;
-                    }
-                }
-                current_line.push(ch);
-                char_count += 1;
-            }
-            if !current_line.is_empty() && lines.len() < max_lines {
-                lines.push(current_line);
-            }
+        // Message (centered)
+        Paragraph::new(self.message)
+            .style(Style::default().fg(Color::White))
+            .alignment(Alignment::Center)
+            .render(chunks[1], buf);
 
-            // Render message lines
-            #[allow(clippy::cast_possible_truncation)]
-            for (i, line_text) in lines.iter().enumerate() {
-                let line = Line::from(Span::styled(
-                    line_text.as_str(),
-                    Style::default().fg(Color::White),
-                ));
-                buf.set_line(inner.x + 1, inner.y + i as u16, &line, max_width as u16);
-            }
-
-            // Render hint at bottom
-            if inner.height > 2 {
-                let hint = Line::from(Span::styled(
-                    "[Enter/Esc] OK",
-                    Style::default().fg(Color::Gray),
-                ));
-                let hint_y = inner.y + inner.height.saturating_sub(1);
-                buf.set_line(inner.x + 1, hint_y, &hint, inner.width.saturating_sub(2));
-            }
-        }
+        // Hint (centered)
+        Paragraph::new("[Enter/Esc] OK")
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center)
+            .render(chunks[3], buf);
     }
 }
 
@@ -117,7 +93,7 @@ impl<'a> SessionTerminatedPopup<'a> {
 
 impl PopupSizing for SessionTerminatedPopup<'_> {
     fn size_hint(&self) -> SizeHint {
-        // Static: fixed content (session name, exit code, hint)
+        // Layout: border(2) + padding(1) + content(2) + padding(1) + hint(1) = 7
         SizeHint::percent(0, 0)
             .with_min_width(40)
             .with_min_height(7)
@@ -129,46 +105,39 @@ impl Widget for SessionTerminatedPopup<'_> {
         Clear.render(area, buf);
 
         let block = theme::block(" Session Terminated ", BlockVariant::Warning);
-
         let inner = block.inner(area);
         block.render(area, buf);
 
-        if inner.height > 0 && inner.width > 2 {
-            // Session name
-            let name_line = Line::from(vec![
+        // Layout: padding(1) | content(2) | padding(1) | hint(1)
+        let chunks = Layout::vertical([
+            Constraint::Length(1), // padding
+            Constraint::Length(2), // content
+            Constraint::Length(1), // padding
+            Constraint::Length(1), // hint
+        ])
+        .split(inner);
+
+        // Content (centered)
+        let exit_text = match self.exit_code {
+            Some(code) => format!("Exit code: {code}"),
+            None => "Exit code: unknown".to_string(),
+        };
+        let content = vec![
+            Line::from(vec![
                 Span::styled("Session: ", Style::default().fg(Color::Gray)),
                 Span::styled(self.session_name, Style::default().fg(Color::White)),
-            ]);
-            buf.set_line(
-                inner.x + 1,
-                inner.y + 1,
-                &name_line,
-                inner.width.saturating_sub(2),
-            );
+            ]),
+            Line::from(Span::styled(exit_text, Style::default().fg(Color::Gray))),
+        ];
+        Paragraph::new(content)
+            .alignment(Alignment::Center)
+            .render(chunks[1], buf);
 
-            // Exit code
-            let exit_text = match self.exit_code {
-                Some(code) => format!("Exit code: {code}"),
-                None => "Exit code: unknown".to_string(),
-            };
-            let exit_line = Line::from(Span::styled(exit_text, Style::default().fg(Color::Gray)));
-            buf.set_line(
-                inner.x + 1,
-                inner.y + 2,
-                &exit_line,
-                inner.width.saturating_sub(2),
-            );
-
-            // Hint
-            if inner.height > 4 {
-                let hint = Line::from(Span::styled(
-                    "[C] Close session  [K] Keep",
-                    Style::default().fg(Color::Cyan),
-                ));
-                let hint_y = inner.y + inner.height.saturating_sub(1);
-                buf.set_line(inner.x + 1, hint_y, &hint, inner.width.saturating_sub(2));
-            }
-        }
+        // Hint (centered)
+        Paragraph::new("[C] Close session  [K] Keep")
+            .style(Style::default().fg(Color::Cyan))
+            .alignment(Alignment::Center)
+            .render(chunks[3], buf);
     }
 }
 
